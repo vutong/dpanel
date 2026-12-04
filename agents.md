@@ -206,6 +206,7 @@ dpanel/
 - **Website delete:** soft 24h (`pendingDeleteAt`) — offline nginx/container, có Restore; hết hạn hoặc Delete forever → purge sạch như trước.
 - **Backup:** chưa triển khai — không tạo `data/mariadb/backup/`; `infra/scripts/backup.sh` là placeholder.
 - Không SSL local trừ khi user yêu cầu (Cloudflare SSL phía trước; nginx stack chỉ HTTP :80).
+- **Runtime đa dự án và menu Help (đang thiết kế):** tài liệu ở `docs/runtimes/` (bắt đầu từ `docs/runtimes/README.md`). Triển khai liền các giai đoạn theo `docs/runtimes/implementation-plan.md`. Các quyết định D1–D10 ở mục 1 của file đó là bắt buộc. Chỗ chưa rõ thì ghi câu hỏi vào `docs/runtimes/decision-log.md`, gác lại, làm phần rõ ràng trước, cuối cùng hỏi một lần. Runtime chuyển sang `available` thì phải có nội dung Help trong cùng thay đổi (`docs/runtimes/help-menu.md`, mục "Quy tắc cập nhật").
 - **Public domains** (panel → Websites → globe, Node sites): wildcard base + custom store domains; `data/panel/site-routing/<slug>.json`. App sync custom domain: `POST /api/internal/routing-domains` / `routing-reconcile` with headers `x-dpanel-api-key` + `x-dpanel-api-secret` (Settings → API Keys, Read & Write) — **await** `site-routing-apply.sh` (không detached). Host check: `GET /api/sites/check?domain=` (JSON occupancy, không phải nginx live).
 
 ### Panel UI — quy chuẩn tái sử dụng
