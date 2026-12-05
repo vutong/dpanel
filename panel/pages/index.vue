@@ -7,29 +7,29 @@
 
     <div class="grid stat-grid">
       <NuxtLink to="/websites" class="card stat-card">
-        <div class="stat-icon stat-icon-node">
-          <AppIcon name="cpu" :size="22" />
+        <div class="stat-icon">
+          <AppIcon name="layers" :size="22" />
         </div>
         <div>
-          <h2>NODE</h2>
+          <h2>APP</h2>
           <p class="stat-value">
             <span v-if="summaryPending" class="skeleton skeleton-text-lg" aria-hidden="true" />
             <template v-else>
-              {{ nodeCount }} <span class="stat-unit">site(s)</span>
+              {{ appCount }} <span class="stat-unit">site(s)</span>
             </template>
           </p>
         </div>
       </NuxtLink>
       <NuxtLink to="/websites" class="card stat-card">
-        <div class="stat-icon stat-icon-php">
-          <AppIcon name="layers" :size="22" />
+        <div class="stat-icon stat-icon-online">
+          <AppIcon name="globe" :size="22" />
         </div>
         <div>
-          <h2>PHP</h2>
-          <p class="stat-value">
+          <h2>ONLINE</h2>
+          <p class="stat-value" title="Sites serving traffic (deployed, not suspended, not pending delete)">
             <span v-if="summaryPending" class="skeleton skeleton-text-lg" aria-hidden="true" />
             <template v-else>
-              {{ phpCount }} <span class="stat-unit">site(s)</span>
+              {{ onlineCount }} <span class="stat-unit">/ {{ appCount }} site(s)</span>
             </template>
           </p>
         </div>
@@ -106,8 +106,8 @@
 
 <script setup lang="ts">
 type DashboardSummary = {
-  nodeSites: number
-  phpSites: number
+  apps: number
+  online: number
   databases: number
   apiKeys: number
 }
@@ -117,8 +117,8 @@ const { data: summary, pending: summaryPending } = useFetch<DashboardSummary>(
   { key: 'dashboard-summary' }
 )
 
-const nodeCount = computed(() => summary.value?.nodeSites ?? 0)
-const phpCount = computed(() => summary.value?.phpSites ?? 0)
+const appCount = computed(() => summary.value?.apps ?? 0)
+const onlineCount = computed(() => summary.value?.online ?? 0)
 const dbCount = computed(() => summary.value?.databases ?? 0)
 const apiKeyCount = computed(() => summary.value?.apiKeys ?? 0)
 
@@ -323,14 +323,9 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.stat-icon-node {
+.stat-icon-online {
   background: var(--badge-node-bg);
   color: var(--badge-node-fg);
-}
-
-.stat-icon-php {
-  background: var(--badge-php-bg);
-  color: var(--badge-php-fg);
 }
 
 .stat-icon-db {

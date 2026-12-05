@@ -2,12 +2,14 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { requireAuth } from '../../utils/auth-guard'
 import { listApiKeys } from '../../utils/api-keys'
-import { stackRoot } from '../../utils/stack'
-import type { SiteRecord } from '../../utils/sites'
+import { domainSlug, stackRoot } from '../../utils/stack'
+import { isSitePendingDelete, isSiteSuspended, type SiteRecord } from '../../utils/sites'
 
 export type DashboardSummary = {
-  nodeSites: number
-  phpSites: number
+  /** Every website, any runtime. */
+  apps: number
+  /** Websites serving traffic: a release is active, not suspended, not pending delete. */
+  online: number
   databases: number
   apiKeys: number
 }
@@ -18,6 +20,18 @@ async function readJsonArray<T>(path: string): Promise<T[]> {
     return Array.isArray(raw) ? (raw as T[]) : []
   } catch {
     return []
+  }
+}
+
+/** True when data/panel/site-runtime/<slug>.json has an active release. */
+async function hasActiveRelease(runtimeDir: string, domain: string): Promise<boolean> {
+  try {
+    const raw = JSON.parse(await readFile(join(runtimeDir, `${domainSlug(domain)}.json`), 'utf8')) as unknown
+    if (!raw || typeof raw !== 'object') return false
+    const active = (raw as { activeRelease?: unknown }).activeRelease
+    return typeof active === 'string' && active.length > 0
+  } catch {
+    return false
   }
 }
 
@@ -32,16 +46,17 @@ export default defineEventHandler(async (event): Promise<DashboardSummary> => {
     listApiKeys()
   ])
 
-  let nodeSites = 0
-  let phpSites = 0
-  for (const s of sites) {
-    if (s.runtime === 'node') nodeSites++
-    else if (s.runtime === 'php') phpSites++
-  }
+  const runtimeDir = join(panelDir, 'site-runtime')
+  const apps = sites.filter((s) => (s?.domain || '').trim())
+  const live = await Promise.all(
+    apps.map((s) =>
+      isSitePendingDelete(s) || isSiteSuspended(s) ? Promise.resolve(false) : hasActiveRelease(runtimeDir, s.domain)
+    )
+  )
 
   return {
-    nodeSites,
-    phpSites,
+    apps: apps.length,
+    online: live.filter(Boolean).length,
     databases: databases.filter((d) => (d?.name || '').trim()).length,
     apiKeys: keys.length
   }
