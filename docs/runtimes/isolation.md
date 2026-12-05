@@ -2,7 +2,7 @@
 
 Cần có trước khi cho nhiều người hoặc nhiều dự án không tin nhau dùng chung VPS (giai đoạn 3).
 
-## 1. Hiện trạng
+## 1. Hiện trạng trước giai đoạn 3 (đã xử lý, chưa kiểm tra trên VPS)
 
 | Rủi ro | Nguyên nhân |
 |---|---|
@@ -14,7 +14,7 @@ Cần có trước khi cho nhiều người hoặc nhiều dự án không tin n
 
 | Network | Thành viên | Mục đích |
 |---|---|---|
-| `stack` (giữ nguyên) | nginx, dpanel, mariadb, phpmyadmin, redis, cache-collector, scheduler. Trước giai đoạn 6 còn có php-fpm dùng chung và site `node` cũ | Hạ tầng chung, không còn container site nào sau giai đoạn 6 |
+| `stack` (giữ nguyên) | nginx, dpanel, mariadb, phpmyadmin, redis, cache-collector, scheduler | Hạ tầng chung. Không có container site nào (php-fpm dùng chung và site `node` cũ đã bỏ ở giai đoạn 6) |
 | `dpsite-<slug>-<color>` | Các service của một release, nginx | Service trong site gọi nhau, nginx chuyển request vào |
 | `dpanel-api` | dpanel, service đã được duyệt | Gọi `http://dpanel:3000/api/internal/...` |
 | `dpsite-<slug>-db` (tùy chọn) | mariadb (alias `mariadb`), các service của site | Site dùng MariaDB mà không vào `stack` |
@@ -55,15 +55,17 @@ type ApiKeyRecord = {
 - **Nhóm:**
   - Mỗi site có các nhóm do manifest khai báo (`env: [api]`), ví dụ `api`, `web`.
   - Nhóm chưa tồn tại thì panel tạo rỗng và báo trên trang site.
-- **Lưu (giai đoạn 2):** `data/panel/site-env/<slug>/<group>.env`, quyền file `0600`, chủ sở hữu root.
-- **Mã hóa (giai đoạn 3):**
+- **Lưu:** `data/panel/site-env/<slug>/<group>.env.enc` (thư mục `0700`, file `0600`, chủ sở hữu root). Nội dung là JSON `{ NAME: value }` đã mã hóa.
+- **Mã hóa:**
   - AES-256-GCM, file `<group>.env.enc`, mỗi lần ghi một nonce mới.
   - Khóa `DPANEL_SECRETS_KEY` (32 byte, base64) đặt trong `/opt/stack/.env`.
-  - Cài mới thì `install.sh` sinh khóa. Máy cũ thì `dpanel update` sinh khóa nếu chưa có, rồi chuyển các file `.env` của nhóm sang `.enc`.
+  - Cài mới thì `install.sh` sinh khóa. Máy cũ thì `dpanel update` sinh khóa nếu chưa có, rồi `site-secrets.mjs migrate` chuyển các file `.env` của nhóm (nếu còn) sang `.enc`.
+  - Cùng định dạng ở `panel/server/utils/runtime/secrets.ts` và `infra/scripts/lib/site-secrets.mjs`.
   - Mất khóa là mất secret: ghi rõ trong `CREDENTIALS.txt` và Help.
 - **Đưa vào container:**
-  - Ngay trước `docker compose up`, giải mã ra `data/panel/site-env/<slug>/.run/<group>.env` (quyền `0600`) và dùng làm `env_file`.
-  - `up` xong thì xóa file. Container đã chạy giữ biến. Docker tự restart container không cần lại file.
+  - Ngay trước `docker compose up`, `site-secrets.mjs compose-env` giải mã các nhóm của từng service và ghi **một file compose override** `data/panel/site-env/<slug>/.run/<release>-<color>.json` (quyền `0600`). File chỉ có khối `environment` của từng service; biến preset (ví dụ `PORT`) thắng biến trùng tên trong nhóm; `$` được viết thành `$$` để compose không nội suy.
+  - Không dùng `env_file`: override JSON giữ đúng giá trị nhiều dòng và ký tự đặc biệt, và compose không đọc file của người dùng.
+  - `up` xong thì xóa file (kể cả khi `up` lỗi). Container đã chạy giữ biến. Docker tự restart container không cần lại file.
 - **Hiển thị:**
   - Panel chỉ hiện tên biến.
   - Bấm xem giá trị thì gọi endpoint `reveal` và ghi vào sự kiện bảo mật (`panel/server/utils/security-events.ts`).

@@ -17,7 +17,7 @@ import { basename, dirname, join, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { getSite, isSitePendingDelete, type SiteRecord } from './sites'
 import { getAppDirSizeBytes, readSiteResources } from './site-resources'
-import { siteAppDir } from './site-env'
+import { siteAppDir } from './stack'
 
 const execFileAsync = promisify(execFile)
 

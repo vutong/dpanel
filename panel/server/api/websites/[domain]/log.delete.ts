@@ -1,19 +1,27 @@
+import { writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { requireAuth } from '../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../utils/sites'
 import { clearSiteLog } from '../../../utils/site-log'
-import type { SiteLogKind } from '../../../utils/stack'
+import { isSiteOpKind, siteCronLogPath, type SiteLogKind } from '../../../utils/stack'
 
 export default defineEventHandler(async (event) => {
   requireAuth(event)
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
-  const op = String(getQuery(event).op || '').trim() as SiteLogKind
-  if (op !== 'rebuild' && op !== 'update' && op !== 'create' && op !== 'container') {
+  const raw = String(getQuery(event).op || '').trim()
+  if (raw === 'cron') {
+    const path = siteCronLogPath(domain)
+    if (existsSync(path)) await writeFile(path, '', 'utf8')
+    return { ok: true as const, domain, op: raw }
+  }
+  if (raw !== 'container' && !isSiteOpKind(raw)) {
     throw createError({
       statusCode: 400,
-      statusMessage: 'Query op must be rebuild, update, create, or container'
+      statusMessage: 'Query op must be deploy, rollback, create, fix-permissions, cron, or container'
     })
   }
+  const op: SiteLogKind = raw
 
   try {
     return await clearSiteLog(domain, op)

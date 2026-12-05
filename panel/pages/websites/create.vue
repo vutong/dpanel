@@ -1,55 +1,53 @@
 <template>
   <div>
     <h1>Create website</h1>
-    <p class="muted">Enter domain and runtime. Optionally clone application code from GitHub.</p>
+    <p class="muted">
+      Choose the domain and how the project runs. Not sure which runtime?
+      <NuxtLink to="/help">Help → Choose a runtime</NuxtLink>
+    </p>
     <div v-if="resuming" class="alert alert-info">
-      Resuming {{ streamOp === 'rebuild' ? 'build' : 'create' }} for
-      <strong>{{ createdDomain }}</strong> — log continues below.
+      Resuming the first deploy of <strong>{{ createdDomain }}</strong> — log continues below.
     </div>
     <div v-if="message" :class="['alert', ok ? 'alert-success' : 'alert-error']">
       {{ message }}
-      <p v-if="!ok && createFailedHint" class="error-hint">{{ createFailedHint }}</p>
+      <p v-if="!ok && failedHint" class="error-hint">{{ failedHint }}</p>
     </div>
     <form class="card form" @submit.prevent="submit">
       <div class="field">
-        <label class="label">Domain</label>
-        <input v-model="domain" class="input" placeholder="app.example.com" required />
+        <label class="label" for="create-domain">Domain</label>
+        <input id="create-domain" v-model="domain" class="input" placeholder="app.example.com" required />
       </div>
-      <div class="field">
-        <label class="label">Runtime</label>
-        <select v-model="runtime" class="select" required>
-          <option disabled value="">Select runtime</option>
-          <option value="node">Node (Nuxt, Next..)</option>
-          <option value="php">PHP (Laravel / WordPress)</option>
-        </select>
-      </div>
+
       <div class="field github-row">
         <label class="checkbox-label">
-          <input v-model="cloneGithub" type="checkbox" />
-          Github
+          <input v-model="useGithub" type="checkbox" />
+          Deploy from GitHub
         </label>
-        <label v-if="cloneGithub" class="checkbox-label">
+        <label v-if="useGithub" class="checkbox-label">
           <input v-model="saveToken" type="checkbox" />
-          Save token
-        </label>
-        <label v-if="cloneGithub && runtime === 'node'" class="checkbox-label">
-          <input v-model="buildApp" type="checkbox" />
-          Build App
+          Save token in this browser
         </label>
       </div>
-      <template v-if="cloneGithub">
+
+      <template v-if="useGithub">
         <div class="field">
-          <label class="label">Repository URL</label>
+          <label class="label" for="create-repo">Repository URL</label>
           <input
+            id="create-repo"
             v-model="githubUrl"
             class="input"
-            placeholder="https://github.com/user/repo.git"
+            placeholder="https://github.com/user/repo"
             required
           />
         </div>
         <div class="field">
-          <label class="label">GitHub token (PAT)</label>
+          <label class="label" for="create-branch">Branch</label>
+          <input id="create-branch" v-model="branch" class="input" placeholder="Empty = repository default branch" />
+        </div>
+        <div class="field">
+          <label class="label" for="create-token">GitHub token (private repo)</label>
           <input
+            id="create-token"
             v-model="githubToken"
             class="input"
             type="password"
@@ -57,22 +55,50 @@
             autocomplete="off"
           />
           <p class="hint">
-            <strong>Public repo:</strong> leave token empty.<br>
-            <strong>Private repo:</strong> use a <strong>classic PAT</strong> (<code>ghp_...</code>, scope <code>repo</code>) — most reliable.
-            Fine-grained (<code>github_pat_...</code>): select this repo + <strong>Contents: Read</strong>; org repos may need owner approval.<br>
-            Token is sent via env for clone only. Tick <strong>Save token</strong> to remember it in this browser. Revoke token if exposed.
+            <strong>Public repo:</strong> leave empty.
+            <strong>Private repo:</strong> classic PAT with scope <code>repo</code>, or fine-grained with
+            <strong>Contents: Read</strong> on this repo. The token is used for this deploy only and never stored on
+            the server.
           </p>
         </div>
+        <div class="detect-row">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="detecting || !githubUrl.trim()"
+            @click="detect"
+          >
+            {{ detecting ? 'Checking repository…' : 'Detect runtime' }}
+          </button>
+          <span v-if="detectText" class="hint detect-text">{{ detectText }}</span>
+        </div>
       </template>
+
+      <div class="field">
+        <label class="label" for="create-runtime">Runtime</label>
+        <select id="create-runtime" v-model="runtime" class="select" required>
+          <option disabled value="">Select runtime</option>
+          <option v-for="r in runtimeOptions" :key="r.id" :value="r.id">{{ r.selectLabel }}</option>
+        </select>
+        <p v-if="runtime" class="hint">
+          <NuxtLink :to="`/help/runtimes/${runtime}`">What {{ runtimeLabel(runtime) }} needs in the repository</NuxtLink>
+          <template v-if="selectedInfo?.usesManifest"> — needs <code>dpanel.yml</code> at the repository root.</template>
+        </p>
+        <p v-if="selectedInfo?.usesManifest && !useGithub" class="hint">
+          Without GitHub, put the code and <code>dpanel.yml</code> in <code>apps/{{ domain || '&lt;domain&gt;' }}/</code>
+          (Files), then click Deploy on the site page.
+        </p>
+      </div>
+
       <button class="btn btn-primary" type="submit" :disabled="submitting || streamOpen">
-        {{ submitting ? 'Creating...' : 'Create & deploy' }}
+        {{ submitting ? 'Creating…' : willDeploy ? 'Create & deploy' : 'Create' }}
       </button>
     </form>
 
     <SiteOpStreamModal
       :open="streamOpen"
       :domain="createdDomain"
-      :op="streamOp"
+      op="deploy"
       :resume="streamResume"
       @close="onStreamClose"
       @done="onStreamDone"
@@ -81,179 +107,158 @@
 </template>
 
 <script setup lang="ts">
-import type { SiteOpKind } from '~/components/SiteOpStreamModal.vue'
+type DetectAnswer = {
+  runtime: string | null
+  port: number | null
+  reason: 'manifest' | 'dockerfile' | 'nuxt' | 'next' | 'php' | 'static' | 'none'
+}
+
+const REASON_TEXT: Record<DetectAnswer['reason'], string> = {
+  manifest: 'dpanel.yml found',
+  dockerfile: 'Dockerfile found',
+  nuxt: 'Nuxt project (package.json)',
+  next: 'Next.js — use Docker with your own Dockerfile',
+  php: 'PHP files found',
+  static: 'index.html found',
+  none: 'Could not tell — pick a runtime (see Help)'
+}
 
 const domain = ref('')
 const runtime = ref('')
-const cloneGithub = ref(false)
+const useGithub = ref(false)
 const saveToken = ref(false)
-const buildApp = ref(false)
 const githubUrl = ref('')
+const branch = ref('')
 const githubToken = ref('')
 const submitting = ref(false)
+const detecting = ref(false)
+const detectText = ref('')
 const message = ref('')
 const ok = ref(false)
-const createFailedHint = ref('')
+const failedHint = ref('')
 const gitTokenStorage = useGitHubTokenStorage()
 const createOpSession = useCreateOpSession()
 const streamOpen = ref(false)
-const streamOp = ref<SiteOpKind>('create')
 const streamResume = ref(false)
 const resuming = ref(false)
 const createdDomain = ref('')
 
-watch(runtime, (v) => {
-  if (v !== 'node') buildApp.value = false
-})
+const runtimeOptions = availableRuntimes()
+const selectedInfo = computed(() => getRuntimeInfo(runtime.value))
+const willDeploy = computed(() => useGithub.value || runtime.value === 'php')
 
-watch(cloneGithub, (v) => {
+watch(useGithub, (v) => {
   if (!v) {
     saveToken.value = false
-    buildApp.value = false
+    detectText.value = ''
   }
 })
 
-function openCreateStream(domainNorm: string, op: SiteOpKind, resume: boolean) {
+function errorText(e: unknown, fallback: string): string {
+  const err = e as { data?: { statusMessage?: string; message?: string }; statusMessage?: string; message?: string }
+  return err.data?.statusMessage || err.data?.message || err.statusMessage || err.message || fallback
+}
+
+async function detect() {
+  detecting.value = true
+  detectText.value = ''
+  try {
+    const res = await $fetch<DetectAnswer>('/api/websites/detect', {
+      method: 'POST',
+      body: {
+        githubUrl: githubUrl.value.trim(),
+        branch: branch.value.trim() || undefined,
+        githubToken: githubToken.value.trim() || undefined
+      }
+    })
+    const info = getRuntimeInfo(res.runtime)
+    if (info?.available) runtime.value = info.id
+    const port = res.port ? ` · port ${res.port}` : ''
+    detectText.value = info
+      ? `Suggested: ${info.label} — ${REASON_TEXT[res.reason]}${port}`
+      : REASON_TEXT[res.reason]
+  } catch (e: unknown) {
+    detectText.value = errorText(e, 'Could not read the repository')
+  } finally {
+    detecting.value = false
+  }
+}
+
+function openDeployStream(domainNorm: string, resume: boolean) {
   createdDomain.value = domainNorm
-  streamOp.value = op
   streamResume.value = resume
   resuming.value = resume
   streamOpen.value = true
-  createOpSession.save({
-    domain: domainNorm,
-    op: op === 'rebuild' ? 'rebuild' : 'create',
-    runtime: runtime.value,
-    buildApp: buildApp.value
-  })
+  createOpSession.save({ domain: domainNorm, op: 'deploy', runtime: runtime.value })
 }
 
-async function resumePendingCreate() {
+async function resumePendingDeploy() {
   const pending = createOpSession.load()
   if (!pending?.domain) return
-
   try {
     const s = await $fetch<{ status?: string; op?: string }>(
       `/api/websites/${encodeURIComponent(pending.domain)}/operation`
     )
-    const op =
-      s.op === 'rebuild' ? 'rebuild' : s.op === 'create' ? 'create' : pending.op
-    if (s.status === 'running' && (op === 'create' || op === 'rebuild')) {
+    if (s.op === 'deploy' && s.status && s.status !== 'none') {
       domain.value = pending.domain
       runtime.value = pending.runtime
-      buildApp.value = pending.buildApp
-      cloneGithub.value = true
-      openCreateStream(pending.domain, op, true)
-      return
-    }
-    if ((s.status === 'error' || s.status === 'ok') && (op === 'create' || op === 'rebuild')) {
-      domain.value = pending.domain
-      runtime.value = pending.runtime
-      buildApp.value = pending.buildApp
-      cloneGithub.value = true
-      openCreateStream(pending.domain, op, true)
+      openDeployStream(pending.domain, true)
       if (s.status === 'ok') createOpSession.clear()
       return
     }
-    createOpSession.clear()
   } catch {
-    /* no status — drop stale session */
-    createOpSession.clear()
+    /* site gone — drop the stale session */
   }
+  createOpSession.clear()
 }
 
 onMounted(() => {
   if (!import.meta.client) return
-  void resumePendingCreate()
+  void resumePendingDeploy()
 })
 
 async function submit() {
   message.value = ''
-  createFailedHint.value = ''
-  submitting.value = true
+  failedHint.value = ''
   ok.value = false
   streamResume.value = false
   resuming.value = false
-  try {
-    if (!runtime.value) {
-      message.value = 'Please select a runtime'
-      submitting.value = false
-      return
-    }
-    const domainNorm = domain.value.trim().toLowerCase()
-    const url = cloneGithub.value ? githubUrl.value.trim() : ''
-    const token = cloneGithub.value ? githubToken.value.trim() : ''
-    if (cloneGithub.value && !url) {
-      message.value = 'Repository URL is required when cloning from GitHub'
-      submitting.value = false
-      return
-    }
+  if (!runtime.value) {
+    message.value = 'Please select a runtime'
+    return
+  }
+  const domainNorm = domain.value.trim().toLowerCase()
+  const url = useGithub.value ? githubUrl.value.trim() : ''
+  const token = useGithub.value ? githubToken.value.trim() : ''
+  if (useGithub.value && !url) {
+    message.value = 'Repository URL is required'
+    return
+  }
 
-    await $fetch('/api/websites', {
+  submitting.value = true
+  try {
+    const res = await $fetch<{ op: string | null }>('/api/websites', {
       method: 'POST',
       body: {
         domain: domainNorm,
         runtime: runtime.value,
         githubUrl: url || undefined,
+        branch: useGithub.value ? branch.value.trim() || undefined : undefined,
         githubToken: token || undefined
       }
     })
+    if (useGithub.value) gitTokenStorage.persist(domainNorm, token, saveToken.value)
 
-    if (cloneGithub.value) {
-      gitTokenStorage.persist(domainNorm, token, saveToken.value)
-      openCreateStream(domainNorm, 'create', false)
+    if (res.op === 'deploy') {
+      openDeployStream(domainNorm, false)
       return
     }
-
     ok.value = true
-    message.value =
-      runtime.value === 'node'
-        ? 'Website created. Deploy code if needed, then use Rebuild to build and run the Node SSR app.'
-        : 'Website created successfully.'
-    await navigateTo('/websites')
+    await navigateTo(`/websites/${encodeURIComponent(domainNorm)}`)
   } catch (e: unknown) {
-    const err = e as {
-      data?: { statusMessage?: string; message?: string }
-      statusMessage?: string
-      message?: string
-      statusCode?: number
-    }
-    const raw =
-      err.data?.statusMessage ||
-      err.data?.message ||
-      err.statusMessage ||
-      err.message ||
-      ''
-    if (err.statusCode === 502 || /bad gateway/i.test(raw)) {
-      message.value =
-        'Gateway error — the site may still have been created. Wait a few seconds and check Websites, or run: sudo dpanel nginx-reload'
-      await navigateTo('/websites')
-    } else {
-      message.value = raw || 'Failed to create website'
-    }
+    message.value = errorText(e, 'Failed to create website')
   } finally {
     submitting.value = false
-  }
-}
-
-async function startRebuildAfterCreate() {
-  try {
-    await $fetch(`/api/websites/${encodeURIComponent(createdDomain.value)}/rebuild`, {
-      method: 'POST',
-      body: { nodeModulesMode: 'auto' }
-    })
-    streamOp.value = 'rebuild'
-    streamResume.value = false
-    createOpSession.updateOp('rebuild')
-  } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    ok.value = true
-    message.value =
-      err.data?.statusMessage ||
-      err.statusMessage ||
-      'Website created but could not start build — open the site and use Rebuild.'
-    streamOpen.value = false
-    createOpSession.clear()
-    await navigateTo(`/websites/${encodeURIComponent(createdDomain.value)}`)
   }
 }
 
@@ -262,47 +267,22 @@ function onStreamClose(payload?: { terminal?: boolean }) {
   streamResume.value = false
   resuming.value = false
   if (payload?.terminal) createOpSession.clear()
-  void navigateTo('/websites')
+  void navigateTo(`/websites/${encodeURIComponent(createdDomain.value)}`)
 }
 
-async function onStreamDone(payload: { ok: boolean; message: string }) {
+function onStreamDone(payload: { ok: boolean; message: string }) {
   ok.value = payload.ok
   message.value = payload.message
-
-  if (!payload.ok) {
-    createFailedHint.value =
-      streamOp.value === 'create'
-        ? 'Fix the repository URL or token and try Create again. If the domain already appears under Websites, open it and use Update from Git — or delete the site and recreate.'
-        : 'Open the site page and use Rebuild to try again.'
-    return
-  }
-
-  createFailedHint.value = ''
   createOpSession.clear()
-
-  if (streamOp.value === 'create') {
-    const shouldBuild = buildApp.value && runtime.value === 'node'
-    if (shouldBuild) {
-      await startRebuildAfterCreate()
-      return
-    }
-    streamOpen.value = false
-    await navigateTo(
-      runtime.value === 'node'
-        ? `/websites/${encodeURIComponent(createdDomain.value)}`
-        : '/websites'
-    )
-    return
-  }
-
-  streamOpen.value = false
-  await navigateTo(`/websites/${encodeURIComponent(createdDomain.value)}`)
+  failedHint.value = payload.ok
+    ? ''
+    : 'The website exists. Open it, fix the problem shown in the log (see Help → Troubleshooting), then click Deploy again.'
 }
 </script>
 
 <style scoped>
 .muted { color: var(--muted); margin: 0.5rem 0 1rem; }
-.form { max-width: 520px; margin-top: 1rem; }
+.form { max-width: 560px; margin-top: 1rem; }
 .github-row {
   display: flex;
   flex-wrap: wrap;
@@ -311,17 +291,23 @@ async function onStreamDone(payload: { ok: boolean; message: string }) {
 }
 .checkbox-label { display: flex; align-items: center; gap: 0.5rem; font-weight: 500; cursor: pointer; }
 .checkbox-label input { width: auto; }
+.detect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.detect-text { margin: 0; }
 .hint {
   margin: 0.5rem 0 0;
-  font-size: 0.82rem;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.45;
 }
-.hint code { font-size: 0.8rem; }
 .error-hint {
   margin: 0.5rem 0 0;
-  font-size: 0.82rem;
+  font-size: var(--text-xs);
   line-height: 1.45;
-  opacity: 0.95;
 }
 </style>

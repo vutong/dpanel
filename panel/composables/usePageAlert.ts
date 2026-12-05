@@ -21,7 +21,7 @@ export function usePageAlert() {
       window.scrollTo({ top: 0, behavior: 'smooth' })
       document.documentElement.scrollTo({ top: 0, behavior: 'smooth' })
     }
-    // Brief delay so modals (rebuild/update stream) can close before scroll.
+    // Brief delay so modals (deploy / rollback stream) can close before scroll.
     window.setTimeout(() => {
       nextTick(() => {
         requestAnimationFrame(() => {

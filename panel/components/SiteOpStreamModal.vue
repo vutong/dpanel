@@ -59,7 +59,14 @@
 </template>
 
 <script setup lang="ts">
-export type SiteOpKind = 'update' | 'rebuild' | 'fix-permissions' | 'create'
+export type SiteOpKind = 'deploy' | 'rollback' | 'fix-permissions' | 'create'
+
+const OP_TEXT: Record<SiteOpKind, { title: string; start: string; done: string }> = {
+  deploy: { title: 'Deploy', start: 'Starting deploy…', done: 'Deploy complete' },
+  rollback: { title: 'Rollback', start: 'Switching release…', done: 'Release switched' },
+  'fix-permissions': { title: 'Fix permissions', start: 'Fixing permissions…', done: 'Permissions fixed' },
+  create: { title: 'Create website', start: 'Creating website…', done: 'Website created' }
+}
 
 type SiteOpStatus = {
   op?: string
@@ -95,12 +102,7 @@ let streamStartedAtMs = 0
 let sawRunningForStream = false
 const logViewport = ref<HTMLElement | null>(null)
 
-const title = computed(() => {
-  if (props.op === 'rebuild') return 'Rebuild'
-  if (props.op === 'fix-permissions') return 'Fix permissions'
-  if (props.op === 'create') return 'Create website'
-  return 'Update from Git'
-})
+const title = computed(() => OP_TEXT[props.op].title)
 
 const statusLabel = computed(() => {
   if (phase.value === 'ok') return 'Complete'
@@ -178,15 +180,7 @@ async function fetchStatus() {
   await fetchLogChunk()
   const msg =
     s.message ||
-    (s.status === 'ok'
-      ? props.op === 'rebuild'
-        ? 'Rebuild complete'
-        : props.op === 'fix-permissions'
-          ? 'Permissions fixed'
-          : props.op === 'create'
-            ? 'Website created'
-            : 'Pull complete'
-      : 'Operation failed')
+    (s.status === 'ok' ? OP_TEXT[props.op].done : 'Operation failed')
   emit('done', { ok: s.status === 'ok', message: `${props.domain}: ${msg}` })
 }
 
@@ -205,14 +199,7 @@ function startStreaming() {
   sawRunningForStream = false
   logText.value = ''
   logOffset.value = 0
-  statusMessage.value =
-    props.op === 'rebuild'
-      ? 'Starting rebuild…'
-      : props.op === 'fix-permissions'
-        ? 'Fixing permissions…'
-        : props.op === 'create'
-          ? 'Cloning from GitHub…'
-          : 'Pulling from Git…'
+  statusMessage.value = OP_TEXT[props.op].start
   phase.value = 'running'
 
   void fetchLogChunk()

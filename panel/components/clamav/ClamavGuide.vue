@@ -84,51 +84,6 @@ sudo bash /opt/stack/infra/scripts/host-clamav-update.sh</code></pre>
 </template>
 
 <style scoped>
-.guide-section {
-  margin-bottom: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.75rem 1rem;
-  background: var(--surface-1, var(--surface));
-}
-
-.guide-section summary {
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 0.9375rem;
-}
-
-.guide-section p {
-  margin: 0.75rem 0 0;
-  font-size: 0.875rem;
-  line-height: 1.55;
-}
-
-.guide-table {
-  margin-top: 0.75rem;
-  font-size: 0.8125rem;
-}
-
-.guide-list {
-  margin: 0.75rem 0 0;
-  padding-left: 1.25rem;
-  font-size: 0.875rem;
-  line-height: 1.55;
-}
-
-.cli {
-  margin: 0.75rem 0 0;
-  padding: 0.75rem 1rem;
-  background: var(--surface-2);
-  border-radius: 6px;
-  overflow-x: auto;
-  font-size: 0.75rem;
-}
-
-.cli code {
-  font-family: var(--font-mono, monospace);
-}
-
 .foot {
   font-size: 0.8125rem;
   margin-top: 1rem;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GitHub clone/pull helpers (source from site-create.sh, site-update.sh — do not execute).
+# GitHub clone helpers (source from site-git-sync.sh — do not execute).
 
 # Timestamped line for site-create/update logs (stdout → log file after exec redirect).
 github_log() {

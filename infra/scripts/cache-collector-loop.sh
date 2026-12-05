@@ -524,7 +524,7 @@ run_site_resources_job() {
   release_job_lock site-resources
 }
 
-pick_next_node_site_domain() {
+pick_next_container_site_domain() {
   [[ -f "${STACK_ROOT}/data/panel/sites.json" ]] || return 1
   "${PYBIN}" - "$STACK_ROOT" "$COLLECTOR_STATE_FILE" <<'PY'
 import json, os, sys
@@ -538,7 +538,8 @@ except (OSError, json.JSONDecodeError):
 domains = sorted(
     str(s.get("domain", "")).strip().lower()
     for s in (sites if isinstance(sites, list) else [])
-    if s.get("runtime") == "node" and s.get("domain") and not s.get("pendingDeleteAt")
+    if s.get("runtime") in ("node", "php", "docker", "compose", "image") and s.get("domain")
+    and not s.get("pendingDeleteAt") and not s.get("suspendedAt")
 )
 if not domains:
     raise SystemExit(1)
@@ -590,7 +591,7 @@ run_site_resources_idle_job() {
   if ! acquire_job_lock site-resources-idle; then
     return 0
   fi
-  domain="$(pick_next_node_site_domain 2>/dev/null || true)"
+  domain="$(pick_next_container_site_domain 2>/dev/null || true)"
   if [[ -n "$domain" ]]; then
     log "site-resources idle scan (${domain})"
     if run_site_resources_for_domain "$domain"; then

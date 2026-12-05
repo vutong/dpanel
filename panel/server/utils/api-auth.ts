@@ -23,8 +23,8 @@ function recordFailedAuth(event: H3Event): void {
   failedAuthByIp.set(clientIp(event), Date.now())
 }
 
-/** Only throttle repeated failures — never block a request before verifying credentials. */
-function throwUnauthorized(event: H3Event): never {
+/** 401, or 429 when the same IP failed less than 1 s ago (API keys and GitHub webhooks share this). */
+export function throwUnauthorized(event: H3Event): never {
   const ip = clientIp(event)
   const last = failedAuthByIp.get(ip)
   const now = Date.now()
@@ -68,5 +68,27 @@ export async function requireApiCredentials(
     })
   }
 
+  return record
+}
+
+/**
+ * The verified key must belong to `siteDomain` (isolation.md §3).
+ * A mismatch returns 403, never 404, so callers cannot probe which sites exist.
+ */
+export function assertKeyForSite(record: ApiKeyRecord, siteDomain: string): void {
+  const wanted = String(siteDomain || '').trim().toLowerCase()
+  if (!wanted || record.siteDomain !== wanted) {
+    throw createError({ statusCode: 403, statusMessage: 'API key does not belong to this site' })
+  }
+}
+
+/** requireApiCredentials + assertKeyForSite, for routes with :domain in the URL. */
+export async function requireSiteApiCredentials(
+  event: H3Event,
+  siteDomain: string,
+  minPermission: ApiKeyPermission,
+): Promise<ApiKeyRecord> {
+  const record = await requireApiCredentials(event, minPermission)
+  assertKeyForSite(record, siteDomain)
   return record
 }

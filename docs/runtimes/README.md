@@ -1,8 +1,8 @@
 # Runtime đa dự án và menu Help
 
-Bộ tài liệu thiết kế để dpanel chạy được nhiều loại dự án: Go, Python, Rust, monorepo nhiều service, image dựng sẵn, trang tĩnh. Hiện tại dpanel chỉ chạy được Node (Nuxt/Nitro) và PHP. Bộ tài liệu cũng thiết kế menu **Help** trên panel, hướng dẫn ngắn gọn cách chọn và cấu hình từng runtime.
+Bộ tài liệu thiết kế để dpanel chạy được nhiều loại dự án: Go, Python, Rust, monorepo nhiều service, image dựng sẵn, trang tĩnh. Trước bộ tài liệu này dpanel chỉ chạy được Node (Nuxt/Nitro) và PHP; nay có sáu runtime: `node`, `php`, `docker`, `compose`, `image`, `static`. Bộ tài liệu cũng thiết kế menu **Help** trên panel, hướng dẫn ngắn gọn cách chọn và cấu hình từng runtime.
 
-Trạng thái: **Thiết kế, chưa triển khai.** Agent triển khai đọc hết thư mục này trước khi sửa code.
+Trạng thái: **Đã triển khai giai đoạn 0–6, chưa kiểm tra** (chưa chạy test/build, chưa thử trên VPS). Agent sửa phần này đọc hết thư mục trước khi sửa code.
 
 ## Mục lục
 
@@ -56,13 +56,13 @@ Các quy tắc chung của repo nằm ở [`agents.md`](../../agents.md). Các q
 
 | Giai đoạn | Nội dung | Trạng thái |
 |---|---|---|
-| 0 | Menu Help song ngữ cho hai runtime hiện có (`node`, `php`) | Chưa làm |
-| 1 | Runtime `docker` một service, `dpanel.yml`, deploy build → health check → chuyển nginx | Chưa làm |
-| 2 | Runtime `compose` nhiều service, nhóm biến môi trường, hook | Chưa làm |
-| 3 | Cách ly: network theo site, network `dpanel-api`, API key bắt buộc gắn site, mã hóa secret | Chưa làm |
-| 4 | Runtime `image` (build trên CI), webhook GitHub, rollback | Chưa làm |
-| 5 | Runtime `static`, tự nhận diện, worker, cron (container scheduler) | Chưa làm |
-| 6 | Làm lại `node`, `php` theo mô hình mới (PHP mỗi site một php-fpm), xóa code cũ | Chưa làm |
+| 0 | Menu Help song ngữ cho hai runtime hiện có (`node`, `php`) | Xong (chưa kiểm tra) |
+| 1 | Runtime `docker` một service, `dpanel.yml`, deploy build → health check → chuyển nginx | Xong (chưa kiểm tra) |
+| 2 | Runtime `compose` nhiều service, nhóm biến môi trường, hook | Xong (chưa kiểm tra) |
+| 3 | Cách ly: network theo site, network `dpanel-api`, API key bắt buộc gắn site, mã hóa secret | Xong (chưa kiểm tra) |
+| 4 | Runtime `image` (build trên CI), webhook GitHub, rollback | Xong (chưa kiểm tra) |
+| 5 | Runtime `static`, tự nhận diện, worker, cron (container scheduler) | Xong (chưa kiểm tra) |
+| 6 | Làm lại `node`, `php` theo mô hình mới (PHP mỗi site một php-fpm), xóa code cũ | Xong (chưa kiểm tra) |
 | Hỏi | Hỏi các câu hỏi đã gom, làm nốt phần đã gác | Chưa làm |
 | Rà soát | Rà soát toàn bộ, báo cáo | Chưa làm |
 
@@ -77,7 +77,7 @@ Trạng thái sau khi agent làm xong: "Xong (chưa kiểm tra)". Người dùng
 
 ## Vấn đề đã phát hiện trong code hiện tại
 
-Các vấn đề dưới đây được ghi nhận khi thiết kế, chưa sửa.
+Các vấn đề dưới đây được ghi nhận khi thiết kế. Đã xử lý ở giai đoạn ghi bên phải (chưa kiểm tra trên VPS).
 
 | Vấn đề | Chỗ | Xử lý ở |
 |---|---|---|

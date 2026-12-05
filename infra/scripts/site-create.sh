@@ -1,145 +1,97 @@
 #!/usr/bin/env bash
-# Usage: site-create.sh <domain> <node|php> [github_url]
-# Private repo: set GITHUB_TOKEN in env (not argv — avoids leaking in logs)
+# Usage: site-create.sh <domain> <runtime> [github_url] [branch]
+#   runtime: node | php | docker | compose | image | static (panel/utils/runtimes.ts)
+#
+# Registers the site, creates apps/<domain>/, an empty runtime state
+# (data/panel/site-runtime/<slug>.json, releases: []) and a "not deployed yet" vhost.
+# Code is fetched by the first deploy (site-git-sync.sh), started from the panel.
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
 # shellcheck source=_helpers.sh
-source "${STACK_ROOT}/infra/scripts/_helpers.sh" 2>/dev/null || true
-# shellcheck source=_github.sh
-source "${STACK_ROOT}/infra/scripts/_github.sh" 2>/dev/null || true
+source "${STACK_ROOT}/infra/scripts/_helpers.sh"
 
 DOMAIN="${1:-}"
 RUNTIME="${2:-}"
 GITHUB_URL="${3:-}"
-GITHUB_TOKEN="${GITHUB_TOKEN:-${4:-}}"
-OP_FINALIZED=0
+BRANCH="${4:-}"
 
 die() {
-  OP_FINALIZED=1
-  if [[ -n "${GITHUB_URL}" && -n "${DOMAIN}" ]]; then
-    site_op_status_write "${DOMAIN}" "create" "error" "$*" 2>/dev/null || true
-  fi
-  echo "{\"ok\":false,\"error\":\"$*\"}" >&2
+  printf '{"ok":false,"error":"%s"}\n' "$*" >&2
   exit 1
 }
 
-on_exit() {
-  if [[ "${OP_FINALIZED}" -eq 0 && -n "${DOMAIN}" && -n "${GITHUB_URL}" ]]; then
-    site_op_status_write "${DOMAIN}" "create" "error" \
-      "Create interrupted unexpectedly — check Websites or retry" 2>/dev/null || true
-  fi
-}
+[[ -n "${DOMAIN}" && -n "${RUNTIME}" ]] || die "Missing domain or runtime"
+[[ "${DOMAIN}" =~ ${RT_DOMAIN_RE} ]] || die "Invalid domain"
+case "${RUNTIME}" in
+  node|php|docker|compose|image|static) ;;
+  *) die "Unknown runtime" ;;
+esac
+if [[ -n "${GITHUB_URL}" && ! "${GITHUB_URL}" =~ ^https://github\.com/[^/[:space:]]+/[^/[:space:]]+$ ]]; then
+  die "Repository URL must be https://github.com/owner/repo"
+fi
+if [[ -n "${BRANCH}" ]] && { [[ ! "${BRANCH}" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || [[ "${BRANCH}" == -* || "${BRANCH}" == *..* ]]; }; then
+  die "Invalid branch"
+fi
+ensure_python3 >/dev/null || die "python3 required"
 
-[[ -n "$DOMAIN" && -n "$RUNTIME" ]] || die "Missing domain or runtime"
-[[ "$RUNTIME" == "node" || "$RUNTIME" == "php" ]] || die "Runtime must be node or php"
-[[ "$DOMAIN" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]] || die "Invalid domain"
+# shellcheck source=/dev/null
+[[ -f "${STACK_ROOT}/.env" ]] && source "${STACK_ROOT}/.env"
+[[ "${DOMAIN}" != "${PANEL_DOMAIN:-}" ]] || die "This domain is the panel domain"
 
 SITES_FILE="${STACK_ROOT}/data/panel/sites.json"
 APP_DIR="${STACK_ROOT}/apps/${DOMAIN}"
 SLUG="$(site_slug "${DOMAIN}")"
-NODE_SVC=""
-LOG="${STACK_ROOT}/logs/node/site-create-${SLUG}.log"
 
-if [[ -n "$GITHUB_URL" ]]; then
-  trap on_exit EXIT
-  mkdir -p "${STACK_ROOT}/logs/node"
-  : >"${LOG}"
-  exec >>"${LOG}" 2>&1
-  echo "[dpanel] $(date '+%Y-%m-%d %H:%M:%S') site-create ${DOMAIN} (${RUNTIME})"
-  site_op_status_write "${DOMAIN}" "create" "running" "Cloning from GitHub…"
-fi
+site_ops_lock_acquire
+trap site_ops_lock_release EXIT
 
-if [[ -n "$GITHUB_URL" ]]; then
-  [[ -f "${STACK_ROOT}/infra/scripts/_github.sh" ]] \
-    || die "Missing infra/scripts/_github.sh — run: sudo dpanel update"
-  export GITHUB_TOKEN GITHUB_URL
-  site_op_status_write "${DOMAIN}" "create" "running" "Checking GitHub access…"
-  gh_err="$(mktemp)"
-  if ! github_preflight 2>"${gh_err}"; then
-    die "$(tr -d '\r' < "${gh_err}" | head -5 | tr '\n' ' ')"
-  fi
-  rm -f "${gh_err}"
-  site_op_status_write "${DOMAIN}" "create" "running" "Cloning repository…"
-  if ! github_clone_into "${APP_DIR}" "${GITHUB_URL}"; then
-    if grep -qiE 'no space left|unable to write new index file|checkout failed|disk may be full' "${LOG}" 2>/dev/null; then
-      die "Git checkout failed — disk may be full under apps/. Check Dashboard disk usage, free space, then retry Create."
-    fi
-    die "git clone failed — see create log above (token, disk space, or repo URL)"
-  fi
-  if [[ "$RUNTIME" == "php" ]]; then
-    site_op_status_write "${DOMAIN}" "create" "running" "Fixing permissions…"
-    github_log "Fixing PHP file ownership (www-data)…"
-    if ! site_fix_permissions "${DOMAIN}" "quick"; then
-      github_log "WARNING: permission fix after clone had errors — use Fix permissions in Deploy & code"
-    else
-      github_log "Permissions OK"
-    fi
-  fi
-else
-  mkdir -p "$APP_DIR"
-  echo "Deploy application code to ${DOMAIN}" > "${APP_DIR}/.gitkeep"
-fi
-
-if [[ -n "$GITHUB_URL" ]]; then
-  site_op_status_write "${DOMAIN}" "create" "running" "Configuring site…"
-  github_log "Writing nginx vhost for ${RUNTIME}…"
-fi
-
-if [[ "$RUNTIME" == "node" ]]; then
-  write_node_compose_fragment "${DOMAIN}"
-  write_nginx_node_site "${DOMAIN}"
-  NODE_SVC="node-${SLUG}"
-else
-  write_nginx_php_site "${DOMAIN}"
-fi
-
-if [[ -n "$GITHUB_URL" ]]; then
-  github_log "Nginx config written"
-  github_log "Registering site in panel (sites.json)…"
-fi
-
-ensure_python3 || die "python3 required — run: sudo apt-get install -y python3"
-export SITES_FILE DOMAIN RUNTIME GITHUB_URL
-"${PYBIN}" <<'PY'
-import json, os
+export SITES_FILE DOMAIN RUNTIME GITHUB_URL BRANCH
+"${PYBIN}" <<'PY' || die "Site already exists"
+import json, os, sys
 from datetime import datetime, timezone
+
 path = os.environ["SITES_FILE"]
 domain = os.environ["DOMAIN"]
-runtime = os.environ["RUNTIME"]
-github = os.environ.get("GITHUB_URL", "")
-
 sites = []
 if os.path.isfile(path):
     with open(path) as f:
         sites = json.load(f)
-
-sites = [s for s in sites if s.get("domain") != domain]
-sites.append({
+if any((s.get("domain") or "").lower() == domain.lower() for s in sites):
+    sys.exit(1)
+rec = {
     "domain": domain,
-    "runtime": runtime,
-    "githubUrl": github or None,
-    "createdAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-})
-
-with open(path, "w") as f:
+    "runtime": os.environ["RUNTIME"],
+    "createdAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+if os.environ.get("GITHUB_URL"):
+    rec["githubUrl"] = os.environ["GITHUB_URL"]
+if os.environ.get("BRANCH"):
+    rec["branch"] = os.environ["BRANCH"]
+sites.append(rec)
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
     json.dump(sites, f, indent=2)
+os.replace(tmp, path)
 PY
 
-if [[ -n "$GITHUB_URL" ]]; then
-  github_log "Site registered in panel"
-  site_op_status_write "${DOMAIN}" "create" "running" "Applying nginx & services…"
-  OP_FINALIZED=1
-  site_op_status_write "${DOMAIN}" "create" "ok" "Website created"
-  trap - EXIT
+mkdir -p "${APP_DIR}"
+if [[ -z "${GITHUB_URL}" && -z "$(ls -A "${APP_DIR}" 2>/dev/null || true)" ]]; then
+  case "${RUNTIME}" in
+    php) echo "Upload your PHP app here (nginx serves public/)" >"${APP_DIR}/.gitkeep" ;;
+    image) echo "Optional: dpanel.yml for the image runtime" >"${APP_DIR}/.gitkeep" ;;
+    *) echo "Upload code with dpanel.yml (or set a GitHub repository), then Deploy" >"${APP_DIR}/.gitkeep" ;;
+  esac
+fi
+if [[ "${RUNTIME}" == "php" ]]; then
+  mkdir -p "${APP_DIR}/public"
+  site_fix_permissions "${DOMAIN}" quick || true
 fi
 
-# JSON first — panel API must respond before async Docker work (full nginx-reload restarts dpanel → 502).
-echo "{\"ok\":true,\"domain\":\"${DOMAIN}\",\"runtime\":\"${RUNTIME}\"}"
+rt_py init-state "${DOMAIN}" "${RUNTIME}" || die "Could not write runtime state"
+write_nginx_pending_site "${DOMAIN}" || die "Could not write nginx vhost"
 
-site_finalize_async "site-create-${SLUG}" "${NODE_SVC}"
-if [[ -n "$GITHUB_URL" ]]; then
-  github_log "Queued nginx reload / Node service start in background"
-else
-  echo "[dpanel] Site ${DOMAIN} registered — nginx/Node apply in background (see logs/node/site-create-${SLUG}.log)" >&2
-fi
+printf '{"ok":true,"domain":"%s","runtime":"%s"}\n' "${DOMAIN}" "${RUNTIME}"
+
+# Reload in the background: the panel must answer before nginx reloads.
+site_finalize_async "site-create-${SLUG}"

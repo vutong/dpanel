@@ -1,55 +1,52 @@
+import { readBody } from 'h3'
 import { requireAuth } from '../../utils/auth-guard'
-import { beginSiteOp, parseScriptJson, runScript, runScriptDetached } from '../../utils/stack'
+import { isDomainAvailable } from '../../utils/domain-occupancy'
+import { normalizeBranch, normalizeGithubUrl, normalizeSiteDomain } from '../../utils/sites'
+import { parseScriptJson, runScript, scriptErrorMessage } from '../../utils/stack'
+import { requestDeploy } from '../../utils/runtime/deploy'
+import { getRuntimeInfo } from '../../../utils/runtimes'
 
+/**
+ * Create a website (any available runtime). Body { domain, runtime, githubUrl?, branch?, githubToken?, deploy? }.
+ * site-create.sh registers the site, writes an empty runtime state and a "not deployed yet" vhost.
+ * With a repository (or for PHP) the first deploy starts right away (op "deploy", 202-style answer).
+ */
 export default defineEventHandler(async (event) => {
   requireAuth(event)
   const body = await readBody<{
     domain?: string
     runtime?: string
     githubUrl?: string
+    branch?: string
     githubToken?: string
-  }>(event)
+    deploy?: boolean
+  }>(event).catch(() => ({}))
 
-  const domain = (body.domain || '').trim().toLowerCase()
-  const runtime = (body.runtime || '').trim().toLowerCase()
-  const githubUrl = (body.githubUrl || '').trim()
-  const githubToken = (body.githubToken || '').trim()
-
-  if (!domain || !runtime) {
-    throw createError({ statusCode: 400, statusMessage: 'Domain and runtime are required' })
+  const domain = normalizeSiteDomain(String(body?.domain || ''))
+  const runtime = String(body?.runtime || '').trim().toLowerCase()
+  const info = getRuntimeInfo(runtime)
+  if (!info || !info.available) {
+    throw createError({ statusCode: 400, statusMessage: 'Choose an available runtime (see Help → Choose a runtime)' })
   }
-  if (runtime !== 'node' && runtime !== 'php') {
-    throw createError({ statusCode: 400, statusMessage: 'Runtime must be node or php' })
-  }
-
-  const args = [domain, runtime]
-  const extraEnv: Record<string, string> = {}
-  if (githubUrl) {
-    args.push(githubUrl)
-    if (githubToken) extraEnv.GITHUB_TOKEN = githubToken
-    beginSiteOp(domain, 'create', 'Cloning from GitHub…')
-    runScriptDetached('site-create.sh', args, extraEnv, domain, 'create')
-    return {
-      ok: true,
-      accepted: true,
-      background: true,
-      domain,
-      runtime,
-      op: 'create' as const
-    }
+  const githubUrl = String(body?.githubUrl || '').trim() ? normalizeGithubUrl(String(body?.githubUrl)) : ''
+  const branch = normalizeBranch(body?.branch)
+  const githubToken = String(body?.githubToken || '').trim()
+  if (!(await isDomainAvailable(domain))) {
+    throw createError({ statusCode: 409, statusMessage: 'This domain is already used by another site' })
   }
 
+  const args = [domain, info.id, githubUrl, branch]
+  let created: Record<string, unknown>
   try {
-    const out = await runScript('site-create.sh', args, 120_000, extraEnv)
-    return parseScriptJson(out)
+    created = parseScriptJson(await runScript('site-create.sh', args, 120_000))
   } catch (e: unknown) {
-    let msg =
-      (e && typeof e === 'object' && 'statusMessage' in e && String((e as { statusMessage?: string }).statusMessage)) ||
-      (e instanceof Error ? e.message : '') ||
-      'Failed to create website'
-    msg = msg.replace(/github_pat_[A-Za-z0-9_]+/g, 'github_pat_***')
-    msg = msg.replace(/\bghp_[A-Za-z0-9]+\b/g, 'ghp_***')
-    msg = msg.replace(/\bgho_[A-Za-z0-9]+\b/g, 'gho_***')
-    throw createError({ statusCode: 500, statusMessage: msg })
+    throw createError({ statusCode: 500, statusMessage: scriptErrorMessage(e) || 'Failed to create website' })
   }
+
+  const autoDeploy = body?.deploy !== false && (githubUrl !== '' || info.id === 'php')
+  if (!autoDeploy) {
+    return { ...created, ok: true, domain, runtime: info.id, op: null }
+  }
+  const result = await requestDeploy(domain, { source: 'panel', githubToken: githubToken || undefined })
+  return { ...created, ok: true, domain, runtime: info.id, ...result }
 })

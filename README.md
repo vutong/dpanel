@@ -81,7 +81,7 @@ dpanel setpass 'Your_new_password'
 - Panel: `https://<panel-domain>` (Cloudflare) or `http://<server-ip>:8443` (bootstrap, no domain yet)
 - Summary file: `/opt/stack/CREDENTIALS.txt`
 - Default password: `12345678` → `dpanel setpass 'new-password'`
-- **MariaDB:** panel settings live in JSON files, not MySQL. MariaDB is for your **Node SSR** and **PHP** apps — create databases in the panel (each DB must be linked to a website). New installs do not create a default `dpanel` database. Older VPS may still have an empty one; delete it in phpMyAdmin if you do not use it.
+- **MariaDB:** panel settings live in JSON files, not MySQL. MariaDB is for your sites — create databases in the panel (each DB must be linked to a website) and turn on **Database access** on the site (site → Integrations); apps connect to host `mariadb`. New installs do not create a default `dpanel` database. Older VPS may still have an empty one; delete it in phpMyAdmin if you do not use it.
 
 ## Update (when repo changes)
 
@@ -101,6 +101,12 @@ Keeps `.env`, `data/`, `apps/` (sites), `logs/`, `compose.d/`. Log: `/var/log/dp
 | `dpanel version` | Installed version JSON |
 
 First run on an old install (before `update.sh` existed): `dpanel update` downloads the script automatically.
+
+**Upgrading to the runtime model (Node / PHP / Docker / Compose / Image / Static):**
+
+1. Sites created by older versions (Node in `compose.d/node-*.yml`, PHP on the shared `php-fpm`) are not migrated. Delete them in the panel (**Delete forever**) before `dpanel update`; `dpanel update` stops and lists them if any remain. Then create them again and click **Deploy**. Values from the old `apps/<domain>/.env` go into an env group.
+2. `dpanel update` creates `DPANEL_SECRETS_KEY` in `/opt/stack/.env` (also written to `CREDENTIALS.txt`). It encrypts env groups and tokens — **keep a copy**; losing it means losing those secrets.
+3. API keys without a site are deleted. Create a new key per site and update the apps that use one.
 
 ```bash
 dpanel status
@@ -147,25 +153,26 @@ cat /opt/stack/data/panel/sites.json
 bash /opt/stack/infra/scripts/site-list.sh
 ```
 
-### Node SSR site — rebuild, restart, logs
+### Site deploy, releases, logs (every runtime)
+
+Deploy, Rollback and env groups are done in the panel (site page). From SSH you can re-run a release that already has a plan (changing `dpanel.yml` needs the panel):
 
 ```bash
-# Rebuild (npm install + build in site container; applies nginx routing at end)
-sudo bash /opt/stack/infra/scripts/site-rebuild.sh shop.example.com
-tail -f /opt/stack/logs/node/site-rebuild-shop-example-com.log
+sudo dpanel site-releases shop.example.com            # id, status, commit / tag
+sudo dpanel site-deploy shop.example.com <release>    # deploy that plan again
+sudo dpanel site-rollback shop.example.com <release>  # switch back to a kept release
 
-# Restart app container only (after .env change)
-sudo bash /opt/stack/infra/scripts/site-app-restart.sh shop.example.com
-
-# Live container logs
-sudo bash /opt/stack/infra/scripts/site-app-logs.sh shop.example.com
+# Logs
+tail -f /opt/stack/logs/node/site-deploy-shop-example-com.log   # last deploy (panel log viewer)
+ls /opt/stack/logs/sites/shop-example-com/                       # deploy-<release>.log, cron.log
+sudo bash /opt/stack/infra/scripts/site-app-logs.sh shop.example.com   # containers of the active release
 ```
 
-Rebuild runs in the background when started from the panel; from SSH the script stays attached until finished (or check the log file above).
+Do not run `dpanel site-deploy` while a deploy started from the panel is running. Which runtime to choose, `dpanel.yml` reference and troubleshooting: panel → **Help**.
 
 ### Wildcard subdomains and custom store domains
 
-Configured in the panel under **Websites → Manager → globe (Wildcard)**. Stored in:
+Configured in the panel under **Websites → site → Public domains**. Stored in:
 
 `/opt/stack/data/panel/site-routing/<slug>.json`  
 (`<slug>` = domain with `.` → `-`, e.g. `shop.example.com` → `shop-example-com`)
@@ -186,27 +193,18 @@ docker exec "$(docker ps -q -f name=nginx)" nginx -t
 
 | Routing type | Where it is set | SSH apply |
 |--------------|-----------------|----------|
-| Wildcard (`*.base.com`, `shop.base.com`) | Panel → globe → **Base domain**, or edit `wildcardBase` in `site-routing/*.json` | `site-routing-apply.sh` (or full **Rebuild**) |
+| Wildcard (`*.base.com`, `shop.base.com`) | Panel → Public domains → **Base domain**, or edit `wildcardBase` in `site-routing/*.json` | `site-routing-apply.sh` (every Deploy also rewrites the vhost) |
 | Custom merchant domains | App / MongoDB → `POST /api/internal/routing-reconcile` (awaits nginx) or `npm run sync:dpanel-routing` | Internal API waits for `site-routing-apply.sh`; SSH apply still works |
 
-Sync custom domains from inside the site container (app must define `sync:dpanel-routing` in `package.json`):
+Sync custom domains from inside the site container (Node app with `sync:dpanel-routing` in `package.json`; the Node runtime also runs it after each deploy). The app needs a **Read & Write** key of this site in env group `app` and Internal API turned on (site → Integrations):
 
 ```bash
-# Container name: <compose-project>-node-<slug> (see: docker ps | grep node-)
-docker exec -it dpanel-node-shop-example-com sh -c 'cd /app && set -a && [ -f .env ] && . ./.env; set +a && npm run sync:dpanel-routing'
+# Container name: dpsite-<ns>-app-<blue|green> (see: docker ps --filter label=dpanel.site=shop.example.com)
+docker exec -it "$(docker ps -q --filter label=dpanel.site=shop.example.com --filter label=dpanel.service=app | head -n1)" npm run sync:dpanel-routing
 sudo bash /opt/stack/infra/scripts/site-routing-apply.sh shop.example.com
 ```
 
-DNS (Cloudflare): for wildcard base `dutabi.com`, add proxied **A** records `@`, `*`, and usually `www` → VPS IP. App `.env` often needs `HUB_BASE_DOMAIN` / `ADMIN_HOST` — then **Rebuild** or restart the site container.
-
-### Pull site code from Git (no panel)
-
-```bash
-# Optional: private repo token for this run only
-export GITHUB_TOKEN=ghp_xxxx
-sudo bash /opt/stack/infra/scripts/site-update.sh shop.example.com
-sudo bash /opt/stack/infra/scripts/site-rebuild.sh shop.example.com
-```
+DNS (Cloudflare): for wildcard base `dutabi.com`, add proxied **A** records `@`, `*`, and usually `www` → VPS IP. Variables such as `HUB_BASE_DOMAIN` / `ADMIN_HOST` go into an env group — save with **Apply now** (no rebuild).
 
 ### Remove a site
 
@@ -229,7 +227,9 @@ Use **Cloudflare** (or similar) in front of the VPS — nginx listens on HTTP on
 ├── CREDENTIALS.txt
 ├── panel/              # panel source
 ├── apps/<domain>/      # each website
-├── data/panel/         # auth, sites registry
+├── compose.d/sites/    # generated compose of each site (do not edit)
+├── data/panel/         # auth, sites registry, releases, encrypted env groups
+├── data/sites/         # volumes declared in dpanel.yml
 └── infra/              # nginx, docker, scripts
 ```
 
@@ -237,13 +237,21 @@ Details: [AGENTS.md](./AGENTS.md) (or `agents.md` on case-sensitive systems).
 
 ## API Keys (machine auth)
 
-Panel UI: **Settings → API Keys**.
+Panel UI: **Settings → API Keys**, or site page → **Integrations → Site API key**. Every key belongs to **one website** and only works for that site.
 
-- Create keys with **Read Only** (`GET /api/sites/check`) or **Read & Write** (check + nginx routing sync).
-- Secret is shown **once** at creation — copy into each Node site `apps/<domain>/.env` as `DPANEL_API_KEY` / `DPANEL_API_SECRET`.
-- Request headers: `x-dpanel-api-key`, `x-dpanel-api-secret`.
-- Failed auth is limited to about **1 request/second per IP**; valid credentials are not rate-limited (verification always runs first — only repeated 401s are throttled).
-- `GET /api/sites/check?domain=example.com` → `{ "available": true|false }` (exact hostname match across site domains / extraDomains / wildcard apex+www).
+| Permission | Allows |
+|---|---|
+| **Read** | `GET /api/sites/check` |
+| **Read & Write** | check + `POST /api/internal/routing-domains` / `routing-reconcile` for its own site |
+| **Deploy** | only `POST /api/sites/<its domain>/deploy` (CI) |
+
+- Secret is shown **once** at creation. Apps: put `DPANEL_API_BASE_URL=http://dpanel:3000`, `DPANEL_API_KEY`, `DPANEL_API_SECRET` in an env group of the site (service needs `networks: [dpanel-api]`; admin turns on Internal API). CI: store key + secret as CI secrets.
+- Request headers: `x-dpanel-api-key`, `x-dpanel-api-secret`. A key of another site → **403**.
+- Failed auth is limited to about **1 request/second per IP**; valid credentials are not rate-limited.
+- `GET /api/sites/check?domain=example.com` → `{ "available": true|false }` (any site's Read key may ask; exact hostname match across site domains / extraDomains / wildcard apex+www).
+- **Upgrading from an older dpanel:** keys without a site are deleted by `dpanel update`. Create a new key per site (for example for Winior Platform) and update the app's env group.
+
+Details: [docs/api-keys.md](./docs/api-keys.md).
 
 Legacy `DPANEL_INTERNAL_SECRET` / `x-dpanel-internal` are removed.
 

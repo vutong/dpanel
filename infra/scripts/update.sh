@@ -64,6 +64,36 @@ PANEL_DOMAIN="${PANEL_DOMAIN:?PANEL_DOMAIN not set in .env}"
 DPANEL_REPO="${DPANEL_REPO:-https://github.com/vutong/dpanel.git}"
 DPANEL_BRANCH="${DPANEL_BRANCH:-main}"
 
+# Sites created before the runtime model (no data/panel/site-runtime/<slug>.json) cannot be
+# migrated (D6). Stop before any other step; the user deletes them first, then updates.
+check_legacy_sites() {
+  local list
+  [[ -f "${STACK_ROOT}/data/panel/sites.json" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  list="$(python3 - "${STACK_ROOT}" <<'PY'
+import json, os, re, sys
+root = sys.argv[1]
+try:
+    sites = json.load(open(os.path.join(root, "data", "panel", "sites.json")))
+except Exception:
+    sites = []
+for s in sites if isinstance(sites, list) else []:
+    d = str(s.get("domain") or "").strip()
+    if not d:
+        continue
+    slug = re.sub(r"[^a-zA-Z0-9-]", "", d.replace(".", "-"))
+    if not os.path.isfile(os.path.join(root, "data", "panel", "site-runtime", slug + ".json")):
+        print("  - %s (%s)" % (d, s.get("runtime") or "?"))
+PY
+)"
+  [[ -n "${list}" ]] || return 0
+  log "ERROR: these websites were created by an older dpanel and cannot be migrated:"
+  printf '%s\n' "${list}" | while IFS= read -r line; do log "${line}"; done
+  log "Delete them in the panel (Websites → Delete forever) or with: sudo bash ${STACK_ROOT}/infra/scripts/site-delete.sh <domain> --purge"
+  log "Back up their files and databases first. Then run: sudo dpanel update"
+  exit 1
+}
+
 read_local_version() {
   if [[ -f "${STACK_ROOT}/data/panel/version.json" ]]; then
     python3 -c "import json; print(json.load(open('${STACK_ROOT}/data/panel/version.json')).get('version',''))" 2>/dev/null || true
@@ -135,6 +165,8 @@ if [[ -n "${REMOTE_VER}" && -n "${LOCAL_VER}" && "${LOCAL_VER}" == "${REMOTE_VER
   log "Continuing (rebuild/restart requested)"
 fi
 
+check_legacy_sites
+
 # Phase 1: download + rsync, then re-exec so build/nginx use the new scripts on disk.
 if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
   log "Update start — local ${LOCAL_VER:-?} → remote ${REMOTE_VER:-?}"
@@ -167,6 +199,10 @@ if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
     --exclude 'compose.d/' \
     --exclude 'CREDENTIALS.txt' \
     "${CLONE_TMP}/" "${STACK_ROOT}/"
+  # Source folders mirror the repository exactly (removed files must not stay behind).
+  rsync -a --delete --exclude 'node_modules' --exclude '.output' --exclude '.nuxt'     "${CLONE_TMP}/panel/" "${STACK_ROOT}/panel/"
+  rsync -a --delete "${CLONE_TMP}/infra/scripts/" "${STACK_ROOT}/infra/scripts/"
+  rsync -a --delete "${CLONE_TMP}/infra/docker/" "${STACK_ROOT}/infra/docker/"
 
   chmod +x "${STACK_ROOT}/infra/scripts/"*.sh
   # See build-panel.sh — leftover flat page hides /websites/:domain/files.
@@ -204,9 +240,56 @@ if [[ -f "${STACK_ROOT}/.env" ]]; then
   sed -i '/^MARIADB_DATABASE=/d; /^MARIADB_USER=/d; /^MARIADB_PASSWORD=/d' "${STACK_ROOT}/.env" 2>/dev/null || true
 fi
 
-log "Migrating compose nuxt-* → node-* (if any)..."
-bash "${STACK_ROOT}/infra/scripts/migrate-nuxt-to-node.sh" >> "${INSTALL_LOG}" 2>&1 \
-  || log "Warning: nuxt→node migrate had issues — see ${INSTALL_LOG}"
+# Files removed from the repository (rsync of older versions did not delete them; a stale panel
+# source file would break the Nuxt build).
+for stale in \
+  infra/scripts/site-rebuild.sh infra/scripts/site-app-restart.sh \
+  infra/scripts/migrate-nuxt-to-node.sh infra/scripts/site-update.sh \
+  panel/components/SiteEnvEditModal.vue panel/server/utils/site-env.ts \
+  "panel/server/api/websites/[domain]/env.get.ts" "panel/server/api/websites/[domain]/env.put.ts" \
+  "panel/server/api/websites/[domain]/update.post.ts" "panel/server/api/websites/[domain]/rebuild.post.ts"; do
+  rm -f "${STACK_ROOT}/${stale}"
+done
+rm -rf "${STACK_ROOT}/infra/docker/php"
+
+# Secret key for env groups / registry tokens (isolation.md §4). Losing it loses the secrets.
+if ! grep -qE '^DPANEL_SECRETS_KEY=.+' "${STACK_ROOT}/.env"; then
+  sed -i '/^DPANEL_SECRETS_KEY=/d' "${STACK_ROOT}/.env"
+  echo "DPANEL_SECRETS_KEY=$(openssl rand -base64 32 2>/dev/null || python3 -c 'import base64,os;print(base64.b64encode(os.urandom(32)).decode())')" >> "${STACK_ROOT}/.env"
+  chmod 600 "${STACK_ROOT}/.env"
+  if [[ -f "${STACK_ROOT}/CREDENTIALS.txt" ]] && ! grep -q '^DPANEL_SECRETS_KEY=' "${STACK_ROOT}/CREDENTIALS.txt"; then
+    {
+      echo ""
+      echo "# Encrypts site env groups and registry tokens. Back it up: losing it loses those secrets."
+      grep '^DPANEL_SECRETS_KEY=' "${STACK_ROOT}/.env"
+    } >> "${STACK_ROOT}/CREDENTIALS.txt"
+  fi
+  log "Generated DPANEL_SECRETS_KEY in .env (also in CREDENTIALS.txt) — keep a backup of it"
+fi
+
+# API keys must belong to a site (D8). Remove the others; log only the count.
+if [[ -f "${STACK_ROOT}/data/panel/api-keys.json" ]]; then
+  removed_keys="$(python3 - "${STACK_ROOT}/data/panel/api-keys.json" <<'PY' || echo 0
+import json, os, sys
+path = sys.argv[1]
+data = json.load(open(path))
+keys = data.get("keys") if isinstance(data, dict) else []
+keys = keys if isinstance(keys, list) else []
+kept = [k for k in keys if isinstance(k, dict) and str(k.get("siteDomain") or "").strip()]
+if len(kept) != len(keys):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"keys": kept}, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+print(len(keys) - len(kept))
+PY
+)"
+  if [[ "${removed_keys}" =~ ^[0-9]+$ && "${removed_keys}" -gt 0 ]]; then
+    log "Removed ${removed_keys} API key(s) without a site — create new site keys (Settings → API Keys)"
+  fi
+fi
+
 
 run_nginx_reload() {
   [[ "${SKIP_NGINX_RELOAD}" -eq 0 ]] || return 0
@@ -222,7 +305,7 @@ else
   log "Skipping panel rebuild (--no-build)"
 fi
 
-log "Rebuilding Docker services (including compose.d sites)..."
+log "Rebuilding Docker services..."
 cd "${STACK_ROOT}"
 stack_compose build >> "${INSTALL_LOG}" 2>&1 || die "docker compose build failed"
 stack_compose up -d --remove-orphans >> "${INSTALL_LOG}" 2>&1 || die "docker compose up failed"
@@ -230,6 +313,10 @@ stack_compose up -d --remove-orphans >> "${INSTALL_LOG}" 2>&1 || die "docker com
 export STACK_ROOT
 log "Waiting for panel container..."
 wait_for_dpanel_ready 90 >> "${INSTALL_LOG}" 2>&1 || log "Panel still warming up — health will retry"
+
+# Plain env group files (if any) → encrypted .env.enc.
+converted="$(rt_secrets migrate 2>>"${INSTALL_LOG}" || echo "?")"
+[[ "${converted}" == "0" ]] || log "Encrypted env group files: ${converted}"
 
 [[ -n "${NEW_VER}" ]] && set_env_version "${NEW_VER}"
 

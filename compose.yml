@@ -16,8 +16,6 @@ services:
     depends_on:
       dpanel:
         condition: service_healthy
-      php-fpm:
-        condition: service_started
     networks:
       - stack
 
@@ -45,20 +43,6 @@ services:
       timeout: 5s
       retries: 8
       start_period: 60s
-    networks:
-      - stack
-
-  php-fpm:
-    build:
-      context: ./infra/docker/php
-      dockerfile: Dockerfile
-    container_name: ${COMPOSE_PROJECT_NAME:-dpanel}-php
-    restart: unless-stopped
-    env_file: .env
-    volumes:
-      - ./apps:/var/www/apps
-      - ./infra/docker/php/config:/usr/local/etc/php/conf.d/custom:ro
-      - ./logs/php:/var/log/php
     networks:
       - stack
 
@@ -149,6 +133,30 @@ services:
     networks:
       - stack
 
+  # Cron jobs of sites (D9). Reads data/panel/site-runtime/*/cron.json, runs docker exec.
+  scheduler:
+    build:
+      context: ./infra/docker/scheduler
+      dockerfile: Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-dpanel}-scheduler
+    restart: unless-stopped
+    cpus: 0.25
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      STACK_ROOT: /opt/stack
+    volumes:
+      - .:/opt/stack
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - stack
+
+# Site containers never join "stack". Networks dpanel-api and dpsite-* are created by
+# infra/scripts/site-network-ensure.sh and _runtime.sh (docs/runtimes/isolation.md §2).
 networks:
   stack:
     driver: bridge

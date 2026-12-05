@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: site-delete.sh <domain> [--soft|--purge]
-#   --soft  (default) Mark pendingDeleteAt, offline nginx, stop Node — keep apps/DB 24h
-#   --purge Full removal: registry, DBs, nginx, compose, apps/, routing, logs
+#   --soft  (default) Mark pendingDeleteAt, offline nginx, stop containers — keep apps/DB 24h
+#   --purge Full removal: registry, DBs, API keys, nginx, containers, networks, images,
+#           compose file, runtime data, env groups, volumes, apps/, routing, logs
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
@@ -45,7 +46,6 @@ SITES_FILE="${STACK_ROOT}/data/panel/sites.json"
 SLUG="$(site_slug "${DOMAIN}")"
 declare -a REMOVED=()
 declare -a DELETED_DBS=()
-HAD_NODE=0
 
 ensure_python3 || die "python3 required"
 export SITES_FILE DOMAIN="${DOMAIN}"
@@ -122,11 +122,8 @@ PY
     log "Quarantined nginx vhost for ${DOMAIN}"
   fi
 
-  if [[ "${RUNTIME}" == "node" ]] || [[ -f "${STACK_ROOT}/compose.d/node-${SLUG}.yml" ]]; then
-    docker_stop_container_by_name "$(_node_container_name "${SLUG}")"
-    REMOVED+=("container:stopped")
-    log "Stopped Node container for ${DOMAIN}"
-  fi
+  site_runtime_stop "${DOMAIN}"
+  REMOVED+=("containers:stopped")
 
   nginx_reload_stack 2>/dev/null || true
 
@@ -173,14 +170,31 @@ while IFS= read -r db_name; do
   fi
 done < <(db_registry_names_for_site "${DOMAIN}" || true)
 
-if [[ "${RUNTIME}" == "node" ]] || [[ -f "${STACK_ROOT}/compose.d/node-${SLUG}.yml" ]]; then
-  HAD_NODE=1
-fi
-
-if [[ -f "${STACK_ROOT}/compose.d/node-${SLUG}.yml" ]]; then
-  rm -f "${STACK_ROOT}/compose.d/node-${SLUG}.yml"
-  REMOVED+=("compose.d:node-${SLUG}.yml")
-  log "Removed compose.d/node-${SLUG}.yml"
+# API keys bound to this site (isolation.md §3). Count only — never key values.
+KEYS_FILE="${STACK_ROOT}/data/panel/api-keys.json"
+if [[ -f "${KEYS_FILE}" ]]; then
+  removed_keys="$(KEYS_FILE="${KEYS_FILE}" "${PYBIN}" <<'PY' || echo 0
+import json, os
+path = os.environ["KEYS_FILE"]
+domain = os.environ["DOMAIN"].lower()
+with open(path) as f:
+    data = json.load(f)
+keys = data.get("keys") if isinstance(data, dict) else []
+keys = keys if isinstance(keys, list) else []
+kept = [k for k in keys if str((k or {}).get("siteDomain") or "").lower() != domain]
+if len(kept) != len(keys):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"keys": kept}, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+print(len(keys) - len(kept))
+PY
+)"
+  if [[ "${removed_keys}" =~ ^[0-9]+$ && "${removed_keys}" -gt 0 ]]; then
+    REMOVED+=("api-keys:${removed_keys}")
+    log "Removed ${removed_keys} API key(s) of ${DOMAIN}"
+  fi
 fi
 
 routing_json="${STACK_ROOT}/data/panel/site-routing/${SLUG}.json"
@@ -214,7 +228,7 @@ for conf in \
   fi
 done
 
-for op in create rebuild update; do
+for op in create deploy rollback fix-permissions rebuild update; do
   log_file="${STACK_ROOT}/logs/node/site-${op}-${SLUG}.log"
   if [[ -f "${log_file}" ]]; then
     rm -f "${log_file}"
@@ -237,6 +251,6 @@ print(json.dumps(items))
 printf '{"ok":true,"domain":"%s","purged":true,"removed":%s,"deletedDatabases":%s}\n' \
   "${DOMAIN}" "${REMOVED_JSON}" "${DELETED_DBS_JSON}"
 
-site_delete_finish_background "${DOMAIN}" "${SLUG}" "${HAD_NODE}"
+site_delete_finish_background "${DOMAIN}" "${SLUG}"
 
 log "Done — ${DOMAIN} purged (background: logs/node/site-delete-${SLUG}.log)" >&2

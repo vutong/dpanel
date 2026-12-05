@@ -1,15 +1,15 @@
 import { readBody } from 'h3'
-import { requireApiCredentials } from '../../utils/api-auth'
+import { assertKeyForSite, requireApiCredentials } from '../../utils/api-auth'
 import { applySiteRoutingNow } from '../../utils/apply-site-routing'
 import { normalizeHostname, readSiteRouting, writeSiteRouting } from '../../utils/site-routing'
-import { assertNodeSite, assertSiteActive, getSite } from '../../utils/sites'
+import { assertSiteActive, assertSiteHasHttpService, getSite } from '../../utils/sites'
 
 /**
  * Replace extraDomains for a Node site with the exact hostname list from the app (MongoDB).
  * Removes nginx hostnames that are no longer in the database.
  */
 export default defineEventHandler(async (event) => {
-  await requireApiCredentials(event, 'read_write')
+  const apiKey = await requireApiCredentials(event, 'read_write')
 
   const body = await readBody<{
     siteDomain?: string
@@ -20,7 +20,8 @@ export default defineEventHandler(async (event) => {
   if (!siteDomain) {
     throw createError({ statusCode: 400, statusMessage: 'Missing siteDomain' })
   }
-  await assertNodeSite(siteDomain)
+  assertKeyForSite(apiKey, siteDomain)
+  await assertSiteHasHttpService(siteDomain)
   assertSiteActive(await getSite(siteDomain))
 
   const primary = siteDomain

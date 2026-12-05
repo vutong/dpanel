@@ -1,7 +1,8 @@
-/** User-facing label for site runtime (`node` | `php`). */
+import { getRuntimeInfo } from './runtimes'
+
+/** User-facing label for a site runtime (data from utils/runtimes.ts). */
 export function runtimeLabel(runtime: string | null | undefined): string {
-  const r = (runtime || '').trim().toLowerCase()
-  if (r === 'node') return 'Node SSR'
-  if (r === 'php') return 'PHP'
+  const info = getRuntimeInfo(runtime)
+  if (info) return info.label
   return runtime || '—'
 }

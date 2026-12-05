@@ -90,8 +90,8 @@
         will not serve this site.
       </div>
       <p v-if="listing.hasGithub" class="fm-warn">
-        Update from Git (especially with discard local changes) overwrites files uploaded here.
-        <template v-if="listing.runtime === 'node'"> Node sites may need a Rebuild after changing runtime files.</template>
+        Deploy checks out the repository again and overwrites tracked files changed here.
+        Files here only reach the running app after the next Deploy (PHP sites read them directly).
       </p>
       <div v-if="listing.truncated" class="alert alert-info">
         Listing truncated at 2000 entries. Avoid browsing <code>node_modules</code> / <code>.git</code>.

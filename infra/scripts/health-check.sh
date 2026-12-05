@@ -46,8 +46,8 @@ cd "${STACK_ROOT}"
 # shellcheck source=/dev/null
 [[ -f .env ]] && source .env
 
-CORE_SERVICES="nginx dpanel mariadb php-fpm"
-OPTIONAL_SERVICES="redis phpmyadmin cache-collector"
+CORE_SERVICES="nginx dpanel mariadb"
+OPTIONAL_SERVICES="redis phpmyadmin cache-collector scheduler"
 ISSUES=0
 WARNINGS=0
 declare -a REPORT_LINES=()
@@ -110,6 +110,14 @@ check_panel_tools() {
   check_disk_space
 }
 
+# data/panel/cache/scheduler-state.json is written every loop by infra/scripts/scheduler.py.
+scheduler_heartbeat_fresh() {
+  local f="${STACK_ROOT}/data/panel/cache/scheduler-state.json" age
+  [[ -f "${f}" ]] || return 1
+  age=$(( $(date +%s) - $(stat -c %Y "${f}" 2>/dev/null || echo 0) ))
+  [[ "${age}" -lt 180 ]]
+}
+
 check_optional_services() {
   local svc state health
   for svc in ${OPTIONAL_SERVICES}; do
@@ -125,6 +133,13 @@ check_optional_services() {
         else
           report "service_${svc}" 0 "cache-collector running but not healthy" "stack_compose restart cache-collector" "warn"
           run_fix "cd ${STACK_ROOT} && source infra/scripts/_helpers.sh && stack_compose restart cache-collector"
+        fi
+      elif [[ "${svc}" == "scheduler" ]]; then
+        if scheduler_heartbeat_fresh; then
+          report "service_${svc}" 1 "scheduler running (cron jobs)" "" "warn"
+        else
+          report "service_${svc}" 0 "scheduler running but no heartbeat for 3 minutes" "stack_compose restart scheduler" "warn"
+          run_fix "cd ${STACK_ROOT} && source infra/scripts/_helpers.sh && stack_compose restart scheduler"
         fi
       else
         report "service_${svc}" 1 "${svc} running" "" "warn"
@@ -197,8 +212,9 @@ else
     step "Syncing site configs..."
     prune_orphan_site_artifacts 2>/dev/null || true
     sync_site_configs 2>/dev/null || true
-    fix_legacy_nginx_vhosts 2>/dev/null || true
-    quarantine_legacy_static_node_vhosts 2>/dev/null || true
+    if [[ "${FIX}" -eq 1 ]]; then
+      bash "${STACK_ROOT}/infra/scripts/site-network-ensure.sh" 2>/dev/null || true
+    fi
   fi
 
   step "Checking Docker services..."

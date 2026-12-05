@@ -2,6 +2,23 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-05-25',
   devtools: { enabled: false },
   css: ['~/assets/css/main.css'],
+  modules: ['@nuxtjs/i18n'],
+  // Help menu only for now (docs/runtimes/help-menu.md §3). Files: i18n/locales/*.json
+  i18n: {
+    strategy: 'no_prefix',
+    defaultLocale: 'en',
+    langDir: 'locales',
+    locales: [
+      { code: 'en', language: 'en-US', name: 'English', file: 'en.json' },
+      { code: 'vi', language: 'vi-VN', name: 'Tiếng Việt', file: 'vi.json' }
+    ],
+    detectBrowserLanguage: {
+      useCookie: true,
+      cookieKey: 'dpanel_locale',
+      alwaysRedirect: false,
+      fallbackLocale: 'en'
+    }
+  },
   ssr: true,
   runtimeConfig: {
     stackRoot: process.env.STACK_ROOT || '/opt/stack',

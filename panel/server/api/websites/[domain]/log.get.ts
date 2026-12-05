@@ -1,42 +1,34 @@
 import { requireAuth } from '../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../utils/sites'
-import { domainSlug, runScript, siteOpLogPath, type SiteLogKind } from '../../../utils/stack'
+import { domainSlug, isSiteOpKind, runScript, siteCronLogPath, siteOpLogPath } from '../../../utils/stack'
 import { readMicroCache, writeMicroCache } from '../../../utils/cache-store'
 import { readFile, stat } from 'node:fs/promises'
 
 const MAX_CHUNK = 96 * 1024
-const FILE_OPS = new Set<SiteLogKind>(['update', 'rebuild', 'create', 'fix-permissions'])
 const MICRO_CACHE_MS = 2000
 
+/** Query op = deploy (default) | rollback | create | fix-permissions | cron | container. */
 export default defineEventHandler(async (event) => {
   requireAuth(event)
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
-  const op = String(getQuery(event).op || 'rebuild').trim() as SiteLogKind
-  if (!FILE_OPS.has(op) && op !== 'container') {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Query op must be rebuild, update, create, fix-permissions, or container'
-    })
-  }
-
-  if (op === 'container') {
+  const rawOp = String(getQuery(event).op || 'deploy').trim()
+  if (rawOp === 'container') {
     let chunk = ''
     try {
       chunk = await runScript('site-app-logs.sh', [domain, '400'], 60_000)
     } catch (e: unknown) {
       chunk = e instanceof Error ? e.message : 'Could not read container logs'
     }
-    return {
-      domain,
-      op,
-      offset: chunk.length,
-      chunk,
-      size: chunk.length,
-      slug: domainSlug(domain),
-      full: true
-    }
+    return { domain, op: rawOp, offset: chunk.length, chunk, size: chunk.length, slug: domainSlug(domain), full: true }
   }
+  if (rawOp !== 'cron' && !isSiteOpKind(rawOp)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Query op must be deploy, rollback, create, fix-permissions, cron, or container'
+    })
+  }
+  const op = rawOp
 
   const offset = Math.max(0, Number(getQuery(event).offset ?? 0) || 0)
   const cacheKey = `site-log:${domain}:${op}:${offset}`
@@ -45,17 +37,14 @@ export default defineEventHandler(async (event) => {
     return cached
   }
 
-  const path = siteOpLogPath(domain, op)
-
+  const path = op === 'cron' ? siteCronLogPath(domain) : siteOpLogPath(domain, op)
   try {
-    const st = await stat(path)
-    const size = st.size
+    const size = (await stat(path)).size
     if (offset >= size) {
-      // Do not cache tail-at-EOF — log file may still be growing during site ops.
+      // Do not cache tail-at-EOF — the log may still be growing.
       return { domain, op, offset: size, chunk: '', size, slug: domainSlug(domain), full: false }
     }
-    const buf = await readFile(path)
-    const text = buf.toString('utf8')
+    const text = (await readFile(path)).toString('utf8')
     let chunk = text.slice(offset)
     let nextOffset = text.length
     if (chunk.length > MAX_CHUNK) {

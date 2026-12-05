@@ -13,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/_helpers.sh"
 ensure_python3 >/dev/null 2>&1 || exit 0
 
-if pgrep -af 'site-(update|rebuild|fix-permissions)\.sh ' >/dev/null 2>&1; then
+if pgrep -af 'site-(deploy|rollback|git-sync|fix-permissions)\.sh ' >/dev/null 2>&1; then
   exit 0
 fi
 if pgrep -af 'panel-update\.sh' >/dev/null 2>&1; then

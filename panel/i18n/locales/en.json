@@ -1,0 +1,46 @@
+{
+  "nav": {
+    "help": {
+      "group": "Help",
+      "choose": "Choose a runtime",
+      "runtimes": "Runtimes",
+      "manifest": "dpanel.yml",
+      "deploy": "Deploy & env"
+    }
+  },
+  "locale": {
+    "switchTo": {
+      "en": "Switch to English",
+      "vi": "Chuyển sang Tiếng Việt"
+    }
+  },
+  "help": {
+    "chooser": {
+      "title": "Choose a runtime",
+      "lead": "Read from the top and stop at the first row that matches your project.",
+      "project": "Your project",
+      "runtime": "Runtime"
+    },
+    "quickStart": "Quick start",
+    "allRuntimes": "All runtimes",
+    "runtimesLead": "Open a runtime to see what your repo needs and how to configure it.",
+    "notAvailable": "Not available yet",
+    "notAvailableText": "This runtime does not exist or is not available on this dpanel version.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "problem": "Problem",
+    "fix": "Fix",
+    "section": {
+      "summary": "Summary",
+      "useFor": "Use for",
+      "notFor": "Not for",
+      "repoNeeds": "Your repo needs",
+      "setup": "Setup",
+      "portEnv": "Port and env",
+      "port": "Port",
+      "env": "Env",
+      "deploy": "Deploy",
+      "troubleshooting": "Troubleshooting"
+    }
+  }
+}

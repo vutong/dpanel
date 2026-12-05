@@ -1,6 +1,7 @@
 import { requireAuth } from '../../../utils/auth-guard'
 import {
   isAnySiteOpProcessAlive,
+  isSiteOpKind,
   isSiteOpProcessAlive,
   siteOpsLockPath,
   siteOpStatusPath,
@@ -36,11 +37,9 @@ export default defineEventHandler(async (event) => {
     return cached
   }
 
-  const path = siteOpStatusPath(domain)
   let status: SiteOperationStatus
   try {
-    const raw = await readFile(path, 'utf8')
-    status = JSON.parse(raw) as SiteOperationStatus
+    status = JSON.parse(await readFile(siteOpStatusPath(domain), 'utf8')) as SiteOperationStatus
   } catch {
     const none = { domain, status: 'none' as const }
     writeMicroCache(cacheKey, none)
@@ -52,16 +51,9 @@ export default defineEventHandler(async (event) => {
     return status
   }
 
-  const op = (
-    status.op === 'update' ||
-    status.op === 'rebuild' ||
-    status.op === 'fix-permissions' ||
-    status.op === 'create'
-      ? status.op
-      : undefined
-  ) as SiteOpKind | undefined
+  const op: SiteOpKind | undefined = isSiteOpKind(status.op) ? status.op : undefined
 
-  // This domain's update/rebuild process is alive ⇒ still working.
+  // This domain's deploy / rollback / create process (or in-panel deploy step) is alive ⇒ still working.
   if (await isSiteOpProcessAlive(domain, op)) {
     writeMicroCache(cacheKey, status)
     return status
@@ -70,14 +62,12 @@ export default defineEventHandler(async (event) => {
   const updatedAtMs = status.updatedAt ? Date.parse(status.updatedAt) : 0
   const ageMs = Date.now() - (Number.isNaN(updatedAtMs) ? 0 : updatedAtMs)
 
-  // Fresh start / brief pgrep gap — wait. Do NOT treat global .site-ops.lock as liveness:
-  // another site may hold it, or SIGKILL can orphan it while this domain's job is dead.
+  // Fresh start / brief pgrep gap — wait. Do NOT treat the global .site-ops.lock as liveness.
   if (ageMs < STUCK_GRACE_MS) {
     writeMicroCache(cacheKey, status)
     return status
   }
 
-  // Only clear the global lock when no site-op script is running anywhere.
   if (!(await isAnySiteOpProcessAlive())) {
     try {
       rmSync(siteOpsLockPath(), { recursive: true, force: true })
@@ -86,9 +76,11 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  const stuckOp: SiteOpKind = op || 'deploy'
   const message =
-    'Operation was interrupted or stuck (no process running). Retry Rebuild or Update from Git.'
-  const stuckOp: SiteOpKind = op || 'rebuild'
+    stuckOp === 'fix-permissions'
+      ? 'Operation was interrupted (no process running). Retry Fix permissions.'
+      : 'Operation was interrupted (no process running). Retry Deploy.'
   writeSiteOpStatus(domain, stuckOp, 'error', message)
   const result = {
     domain,

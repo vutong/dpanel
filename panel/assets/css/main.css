@@ -26,6 +26,14 @@ html[data-theme='dark'] {
   --badge-node-fg: #93c5fd;
   --badge-php-bg: #3b2f4a;
   --badge-php-fg: #d8b4fe;
+  --badge-docker-bg: #0f3d4a;
+  --badge-docker-fg: #67e8f9;
+  --badge-compose-bg: #1f3d2b;
+  --badge-compose-fg: #86efac;
+  --badge-image-bg: #3f3415;
+  --badge-image-fg: #fcd34d;
+  --badge-static-bg: #2b2f3a;
+  --badge-static-fg: #cbd5e1;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b9cb3' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 
   /* Typography */
@@ -68,6 +76,14 @@ html[data-theme='light'] {
   --badge-node-fg: #1d4ed8;
   --badge-php-bg: #f3e8ff;
   --badge-php-fg: #7c3aed;
+  --badge-docker-bg: #cffafe;
+  --badge-docker-fg: #0e7490;
+  --badge-compose-bg: #dcfce7;
+  --badge-compose-fg: #15803d;
+  --badge-image-bg: #fef3c7;
+  --badge-image-fg: #b45309;
+  --badge-static-bg: #e2e8f0;
+  --badge-static-fg: #334155;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 }
 
@@ -412,6 +428,32 @@ html[data-theme='dark'] .alert-warn {
   color: var(--badge-php-fg);
 }
 
+.badge-docker {
+  background: var(--badge-docker-bg);
+  color: var(--badge-docker-fg);
+}
+
+.badge-compose {
+  background: var(--badge-compose-bg);
+  color: var(--badge-compose-fg);
+}
+
+.badge-image {
+  background: var(--badge-image-bg);
+  color: var(--badge-image-fg);
+}
+
+.badge-static {
+  background: var(--badge-static-bg);
+  color: var(--badge-static-fg);
+}
+
+/* Badge rendered as a link (runtime badge → Help). */
+a.badge:hover {
+  text-decoration: none;
+  filter: brightness(1.1);
+}
+
 .badge-pending {
   background: rgba(245, 158, 11, 0.18);
   color: #d97706;
@@ -566,4 +608,54 @@ code {
     animation: none;
     background: var(--border);
   }
+}
+
+/* ——— Guides (Fail2ban, ClamAV, Help) — collapsible sections ——— */
+.guide-section {
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+}
+
+.guide-section summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: var(--text-base);
+}
+
+.guide-section p {
+  margin: 0.75rem 0 0;
+  font-size: var(--text-md);
+  line-height: var(--leading);
+}
+
+.guide-table {
+  margin-top: 0.75rem;
+  font-size: var(--text-sm);
+}
+
+.guide-list {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  font-size: var(--text-md);
+  line-height: var(--leading);
+}
+
+.guide-list li + li {
+  margin-top: 0.2rem;
+}
+
+.cli {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface-2);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: var(--text-xs);
+}
+
+.cli code {
+  font-family: var(--font-mono);
 }

@@ -9,14 +9,16 @@ Bootstrap Docker stack trên Ubuntu 24.04 LTS + **control panel Nuxt** (`panel/`
 ```
 Ubuntu 24.04 LTS
 └── Docker Engine
-    └── docker-compose stack (/opt/stack)
-        ├── nginx (reverse proxy + phpMyAdmin /mariadb/)
-        ├── dpanel (Nuxt SSR — control panel)
-        ├── node-<slug> (mỗi site Node SSR — compose.d/)
-        ├── php-fpm (các site PHP)
-        ├── mariadb
-        ├── phpmyadmin
-        └── redis
+    ├── docker-compose stack (/opt/stack, compose.yml)
+    │   ├── nginx (reverse proxy + phpMyAdmin /mariadb/)
+    │   ├── dpanel (Nuxt SSR — control panel)
+    │   ├── mariadb
+    │   ├── phpmyadmin
+    │   ├── redis
+    │   ├── cache-collector
+    │   └── scheduler (cron của các site)
+    └── mỗi site có container: compose project dpsite-<slug> (compose.d/sites/<slug>.yml, do panel sinh)
+        └── dpsite-<slug>-<service>-<blue|green>   (PHP: dpsite-<slug>-php)
 ```
 
 **SSL:** Cloudflare phía trước (vd `https://dpanel.example.com` → origin :80). Nginx HTTP only. Port **80**: host lạ → **404**; panel chỉ `server_name` = `PANEL_DOMAIN`. Port **8443**: panel qua IP (`http://<ip>:8443`) — không publish :80/:8080 cho IP trần.
@@ -80,27 +82,34 @@ dpanel/
     │       ├── 00-panel.conf      # sinh lại bởi nginx-reload.sh
     │       └── 00-panel.conf (/mariadb/ → phpMyAdmin)
     ├── docker/
-    │   ├── node/
+    │   ├── node/                  # image của PANEL (không phải site Node)
     │   │   ├── Dockerfile
     │   │   └── runtime/
     │   │       ├── entrypoint.sh
     │   │       └── node-env-bridge.sh
-    │   ├── site-resources-apply.sh
-    │   ├── docker-stats.sh
-    │   └── php/
-    │       ├── Dockerfile
-    │       └── config/99-custom.ini
+    │   ├── presets/
+    │   │   ├── node/Dockerfile    # runtime node của site (Node 22, npm ci, npm run build)
+    │   │   └── php/               # runtime php của site (php-fpm 8.3, mỗi site 1 container)
+    │   ├── scheduler/Dockerfile   # container cron
+    │   └── collector/
     └── scripts/
+        ├── _helpers.sh            # vhost, site registry, …; source _runtime.sh
+        ├── _runtime.sh            # release, compose, network, build lock, health check
+        ├── lib/
+        │   ├── dpanel_runtime.py  # state / plan / compose helper
+        │   └── site-secrets.mjs   # giải mã env group → override compose tạm
         ├── site-create.sh
+        ├── site-git-sync.sh
+        ├── site-deploy.sh
+        ├── site-rollback.sh
+        ├── site-network-ensure.sh
+        ├── site-resources-apply.sh
         ├── site-delete.sh
         ├── site-restore.sh
         ├── site-purge-expired.sh
-        ├── site-list.sh
-        ├── db-list.sh
-        ├── db-create.sh
-        ├── db-delete.sh
+        ├── scheduler.py
+        ├── db-*.sh
         ├── nginx-reload.sh
-        ├── deploy.sh
         ├── backup.sh
         └── cleanup.sh
 ```
@@ -111,8 +120,8 @@ dpanel/
 /opt/stack/
 ├── install.sh                 # Bản copy từ repo
 ├── compose.yml
-├── compose.d/                 # Mỗi site Node → 1 file (tự sinh)
-│   └── node-<slug>.yml        # vd: node-app-example-com.yml
+├── compose.d/
+│   └── sites/<slug>.yml       # mỗi site có container → 1 file (panel sinh, JSON), vd: sites/app-example-com.yml
 ├── .env                       # Mật khẩu DB, Redis, PANEL_DOMAIN, …
 │
 ├── panel/                     # Mã nguồn panel (để build lại)
@@ -152,7 +161,12 @@ dpanel/
 ├── data/
 │   ├── panel/
 │   │   ├── auth.json          # email + password hash (install.sh)
-│   │   └── sites.json         # danh sách site từ panel
+│   │   ├── sites.json         # danh sách site từ panel
+│   │   ├── api-keys.json      # mỗi key gắn 1 site
+│   │   ├── site-runtime/      # <slug>.json (release, màu) + <slug>/plans, settings, cron, pending
+│   │   ├── site-env/<slug>/   # env group *.env.enc (mã hóa bằng DPANEL_SECRETS_KEY)
+│   │   └── site-routing/      # public domains
+│   ├── sites/<slug>/volumes/  # volume khai báo trong dpanel.yml
 │   ├── mariadb/
 │   │   └── volume/            # dữ liệu MySQL persistent
 │   └── redis/
@@ -169,15 +183,15 @@ dpanel/
 │   │       └── app.example.com.conf
 │   ├── docker/
 │   │   ├── node/
-│   │   └── php/
+│   │   └── presets/
 │   └── scripts/
 │
 └── logs/
     ├── nginx/
     │   ├── access.log
     │   └── error.log
-    ├── node/
-    ├── php/
+    ├── node/                  # log thao tác site: site-deploy-<slug>.log, site-rollback-…
+    ├── sites/<slug>/          # deploy-<release>.log, cron.log
     ├── mariadb/
     └── redis/
 ```
@@ -188,7 +202,8 @@ dpanel/
 |------------|---------|
 | Thư mục site | `apps/<domain>/` — domain thật, vd `shop.mydomain.com` |
 | Nginx vhost | `infra/nginx/conf.d/<domain>.conf` |
-| Site Node (Docker) | `compose.d/node-<slug>.yml`, `<slug>` = domain đổi `.` → `-` |
+| Site có container | `compose.d/sites/<slug>.yml`, project `dpsite-<ns>`, container `dpsite-<ns>-<service>-<blue\|green>`, image `dpsite/<ns>-<service>:<release>`. `<slug>` = domain đổi `.` → `-`; `<ns>` = slug rút gọn ≤ 18 ký tự (`nameSlugFor`) |
+| Network site | `dpsite-<ns>-<color>` (release), `dpsite-<ns>-db` (Database access), `dpanel-api` (Internal API) |
 | Upload | **Không** có `data/uploads/` — mỗi framework tự quản trong `apps/<domain>/` |
 | Panel | Luôn 1 domain riêng → `apps/<PANEL_DOMAIN>/` |
 
@@ -197,17 +212,20 @@ dpanel/
 - Tên dự án: **dpanel** (không còn ubuntu-docker).
 - Entry point duy nhất cho VPS: `install.sh`.
 - Panel API gọi script trong `infra/scripts/` — không shell tùy ý từ UI.
-- Hub multi-store: app có `npm run sync:dpanel-routing` → sau Rebuild (app đã chạy) reconcile `extraDomains` từ MongoDB (`POST /api/internal/routing-reconcile` với API key headers; **await** `site-routing-apply.sh`, không detached); cuối Rebuild `site_apply_nginx_routing` ghi wildcard + extraDomains vào nginx. Wildcard chỉ cấu hình ở panel (globe), không qua sync script.
-- Site PHP: nginx → php-fpm, root `apps/<domain>/public`.
-- Site Node: service `node-<slug>` trong `compose.d/`.
-- **Upload:** không có `data/uploads/` — mỗi site tự quản trong `apps/<domain>/` (WordPress: `wp-content/uploads`, Laravel: `storage/app/public`, Node SSR: `public/` hoặc tùy app).
+- Hub multi-store: app Node có `npm run sync:dpanel-routing` → hook `postDeploy` của preset Node chạy script sau khi release mới đã nhận traffic, reconcile `extraDomains` từ MongoDB (`POST /api/internal/routing-reconcile` với API key gắn site; **await** `site-routing-apply.sh`, không detached). Mỗi lần đổi vhost (`site_write_vhost`) ghi lại wildcard + extraDomains. Wildcard chỉ cấu hình ở panel (globe), không qua sync script.
+- **Runtime site** (`node`, `php`, `docker`, `compose`, `image`, `static`): danh sách ở `panel/utils/runtimes.ts`. Mọi site đi qua cùng quy trình Deploy (build → health check → đổi vhost → giữ 3 release cũ để Rollback). Không còn Rebuild / Update from Git.
+- Site PHP: nginx → php-fpm riêng của site (`dpsite-<ns>-php`, bind mount `apps/<domain>`), root `apps/<domain>/public`. Không còn service `php-fpm` dùng chung.
+- Site Node: build image từ `infra/docker/presets/node`, nhóm biến `app` (không đọc `apps/<domain>/.env`).
+- `dpanel.yml` trong repo người dùng là dữ liệu **không tin cậy**: panel kiểm tra (`server/utils/runtime/manifest.ts`) rồi tự sinh compose; không bao giờ chạy `docker-compose.yml` của người dùng.
+- Biến môi trường của site: env group mã hóa trong `data/panel/site-env/<slug>/`; khóa `DPANEL_SECRETS_KEY` trong `.env` (mất khóa = mất secret).
+- **Upload:** không có `data/uploads/` — mỗi site tự quản trong `apps/<domain>/` (WordPress: `wp-content/uploads`, Laravel: `storage/app/public`). Runtime có build (node, docker, compose, image) chạy từ image: file app ghi trong container mất ở lần deploy sau — cần giữ thì khai báo `volumes` trong `dpanel.yml` (`data/sites/<slug>/volumes/`). Xem decision-log Q6.
 - Mật khẩu nhạy cảm chỉ trong `.env` và `data/panel/auth.json`.
-- **MariaDB:** panel không dùng MySQL (`sites.json`, `auth.json`). MariaDB dùng được cho **Node SSR** và **PHP** (mỗi DB bắt buộc gắn 1 website — `siteDomain` trong `databases.json`); xóa website → soft-delete 24h rồi purge (DB/user liên kết giữ đến lúc xóa vĩnh viễn). **Không** tạo database/user mặc định `dpanel` khi cài mới.
+- **MariaDB:** panel không dùng MySQL (`sites.json`, `auth.json`). MariaDB dùng được cho mọi runtime có container khi site bật **Database access** (network `dpsite-<ns>-db`, host `mariadb`; mỗi DB bắt buộc gắn 1 website — `siteDomain` trong `databases.json`); xóa website → soft-delete 24h rồi purge (DB/user liên kết giữ đến lúc xóa vĩnh viễn). **Không** tạo database/user mặc định `dpanel` khi cài mới.
 - **Website delete:** soft 24h (`pendingDeleteAt`) — offline nginx/container, có Restore; hết hạn hoặc Delete forever → purge sạch như trước.
 - **Backup:** chưa triển khai — không tạo `data/mariadb/backup/`; `infra/scripts/backup.sh` là placeholder.
 - Không SSL local trừ khi user yêu cầu (Cloudflare SSL phía trước; nginx stack chỉ HTTP :80).
-- **Runtime đa dự án và menu Help (đang thiết kế):** tài liệu ở `docs/runtimes/` (bắt đầu từ `docs/runtimes/README.md`). Triển khai liền các giai đoạn theo `docs/runtimes/implementation-plan.md`. Các quyết định D1–D10 ở mục 1 của file đó là bắt buộc. Chỗ chưa rõ thì ghi câu hỏi vào `docs/runtimes/decision-log.md`, gác lại, làm phần rõ ràng trước, cuối cùng hỏi một lần. Runtime chuyển sang `available` thì phải có nội dung Help trong cùng thay đổi (`docs/runtimes/help-menu.md`, mục "Quy tắc cập nhật").
-- **Public domains** (panel → Websites → globe, Node sites): wildcard base + custom store domains; `data/panel/site-routing/<slug>.json`. App sync custom domain: `POST /api/internal/routing-domains` / `routing-reconcile` with headers `x-dpanel-api-key` + `x-dpanel-api-secret` (Settings → API Keys, Read & Write) — **await** `site-routing-apply.sh` (không detached). Host check: `GET /api/sites/check?domain=` (JSON occupancy, không phải nginx live).
+- **Runtime đa dự án và menu Help (đã triển khai giai đoạn 0–6, chưa kiểm tra):** tài liệu ở `docs/runtimes/` (bắt đầu từ `docs/runtimes/README.md`). Triển khai liền các giai đoạn theo `docs/runtimes/implementation-plan.md`. Các quyết định D1–D10 ở mục 1 của file đó là bắt buộc. Chỗ chưa rõ thì ghi câu hỏi vào `docs/runtimes/decision-log.md`, gác lại, làm phần rõ ràng trước, cuối cùng hỏi một lần. Runtime chuyển sang `available` thì phải có nội dung Help trong cùng thay đổi (`docs/runtimes/help-menu.md`, mục "Quy tắc cập nhật").
+- **Public domains** (panel → Websites → site → Public domains, mọi runtime): wildcard base + custom store domains; `data/panel/site-routing/<slug>.json`. App sync custom domain: `POST /api/internal/routing-domains` / `routing-reconcile` with headers `x-dpanel-api-key` + `x-dpanel-api-secret` (key Read & Write **gắn đúng site**: site → Integrations → Site API key; service cần `networks: [dpanel-api]` và admin bật Internal API) — **await** `site-routing-apply.sh` (không detached). Host check: `GET /api/sites/check?domain=` (JSON occupancy, không phải nginx live).
 
 ### Panel UI — quy chuẩn tái sử dụng
 

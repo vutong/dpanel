@@ -7,7 +7,7 @@
 
 ## Bối cảnh
 
-- PHP sites dùng **một pool php-fpm** (uid **82**), mount `./apps` read-write.
+- (Viết trước giai đoạn 6 của docs/runtimes.) Khi đó PHP sites dùng **một pool php-fpm** (uid **82**), mount `./apps` read-write. Nay mỗi site PHP có container php-fpm riêng (`dpsite-<ns>-php`) chỉ mount `apps/<domain>` của chính nó — mục "Per-site php-fpm pool" bên dưới đã có một phần.
 - `site_fix_permissions` chỉ chmod writable cho `storage/`, `bootstrap/cache/`, `wp-content/uploads`, `wp-content/cache`.
 - Nginx PHP vhost **chưa** chặn thực thi `.php` trong uploads.
 

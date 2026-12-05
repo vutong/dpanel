@@ -1,12 +1,12 @@
 import { readBody } from 'h3'
-import { requireApiCredentials } from '../../utils/api-auth'
+import { assertKeyForSite, requireApiCredentials } from '../../utils/api-auth'
 import { applySiteRoutingNow } from '../../utils/apply-site-routing'
 import { normalizeHostname, readSiteRouting, writeSiteRouting } from '../../utils/site-routing'
-import { assertNodeSite, assertSiteActive, getSite } from '../../utils/sites'
+import { assertSiteActive, assertSiteHasHttpService, getSite } from '../../utils/sites'
 
 /** App containers register extra hostnames (e.g. store custom domains). */
 export default defineEventHandler(async (event) => {
-  await requireApiCredentials(event, 'read_write')
+  const apiKey = await requireApiCredentials(event, 'read_write')
 
   const body = await readBody<{
     siteDomain?: string
@@ -21,7 +21,8 @@ export default defineEventHandler(async (event) => {
   if (!siteDomain) {
     throw createError({ statusCode: 400, statusMessage: 'Missing siteDomain' })
   }
-  await assertNodeSite(siteDomain)
+  assertKeyForSite(apiKey, siteDomain)
+  await assertSiteHasHttpService(siteDomain)
   assertSiteActive(await getSite(siteDomain))
   if (!['add', 'remove'].includes(action)) {
     throw createError({ statusCode: 400, statusMessage: 'action must be add or remove' })

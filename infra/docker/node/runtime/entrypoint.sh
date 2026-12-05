@@ -34,10 +34,10 @@ if [ -f package.json ]; then
     fi
     exec node .output/server/index.mjs
   fi
-  echo "[dpanel] No .output build yet — use Rebuild in the panel or: dpanel site-rebuild <domain>"
-  echo "[dpanel] Container waiting (nginx will return 502 until build completes)."
+  echo "[dpanel] No .output build of the panel yet — run: sudo dpanel update-panel"
+  echo "[dpanel] Container waiting (nginx will return 502 until the build completes)."
   exec sleep infinity
 fi
 
-echo "[dpanel] /app is empty — deploy code then Rebuild in the panel"
+echo "[dpanel] /app is empty — run: sudo dpanel update"
 exec sleep infinity

@@ -292,6 +292,9 @@ Stack:        ${STACK_ROOT}
 Install log:  ${INSTALL_LOG}
 
 CLI: dpanel update | dpanel setpass | dpanel status
+
+# Encrypts site env groups and registry tokens. Back it up: losing it loses those secrets.
+$(grep '^DPANEL_SECRETS_KEY=' "${STACK_ROOT}/.env" 2>/dev/null || true)
 EOF
   chmod 600 "${cred}"
 }
@@ -441,6 +444,7 @@ if [[ ! -f "${STACK_ROOT}/.env" ]]; then
   DB_ROOT_PASS="$(openssl rand -base64 24 | tr -dc 'a-zA-Z0-9' | head -c 32)"
   REDIS_PASS="$(openssl rand -base64 24 | tr -dc 'a-zA-Z0-9' | head -c 32)"
   SESSION_SECRET="$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 48)"
+  SECRETS_KEY="$(openssl rand -base64 32)"
   cat > "${STACK_ROOT}/.env" <<EOF
 COMPOSE_PROJECT_NAME=${PROJECT_NAME}
 PANEL_DOMAIN=${PANEL_DOMAIN}
@@ -454,6 +458,8 @@ MARIADB_ROOT_PASSWORD=${DB_ROOT_PASS}
 
 REDIS_PASSWORD=${REDIS_PASS}
 PANEL_SESSION_SECRET=${SESSION_SECRET}
+# Site env groups / registry tokens (AES-256-GCM). Losing it loses those secrets.
+DPANEL_SECRETS_KEY=${SECRETS_KEY}
 
 NODE_ENV=production
 NUXT_HOST=0.0.0.0
@@ -466,7 +472,10 @@ else
   grep -q '^PANEL_DOMAIN=' "${STACK_ROOT}/.env" \
     && sed -i "s/^PANEL_DOMAIN=.*/PANEL_DOMAIN=${PANEL_DOMAIN}/" "${STACK_ROOT}/.env" \
     || echo "PANEL_DOMAIN=${PANEL_DOMAIN}" >> "${STACK_ROOT}/.env"
-  # Remove legacy stack secret (apps use panel API Keys in site .env instead)
+  if ! grep -qE '^DPANEL_SECRETS_KEY=.+' "${STACK_ROOT}/.env"; then
+    echo "DPANEL_SECRETS_KEY=$(openssl rand -base64 32)" >> "${STACK_ROOT}/.env"
+  fi
+  # Remove legacy stack secret (apps use site API keys in their env groups instead)
   if grep -q '^DPANEL_INTERNAL_SECRET=' "${STACK_ROOT}/.env" 2>/dev/null; then
     sed -i '/^DPANEL_INTERNAL_SECRET=/d' "${STACK_ROOT}/.env"
   fi

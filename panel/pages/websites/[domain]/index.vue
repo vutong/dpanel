@@ -23,26 +23,21 @@
         <span class="skeleton skeleton-line" style="width: 30%; margin-bottom: 1rem" />
         <span class="skeleton skeleton-block" style="height: 4.5rem" />
       </div>
-      <div class="card section" aria-hidden="true">
-        <span class="skeleton skeleton-line" style="width: 25%; margin-bottom: 1rem" />
-        <div class="skeleton-row">
-          <span class="skeleton skeleton-line" style="width: 35%" />
-          <span class="skeleton skeleton-line" style="width: 20%" />
-        </div>
-        <div class="skeleton-row">
-          <span class="skeleton skeleton-line" style="width: 40%" />
-          <span class="skeleton skeleton-line" style="width: 18%" />
-        </div>
-      </div>
     </div>
     <div v-else-if="loadError" class="alert alert-error">{{ loadError }}</div>
     <template v-else-if="site">
       <header class="site-header card">
         <div class="site-header-main">
           <h1>{{ site.domain }}</h1>
-          <span :class="site.runtime === 'node' ? 'badge badge-node' : 'badge badge-php'">
-            {{ runtimeLabel(site.runtime) }}
-          </span>
+          <NuxtLink
+            v-if="runtimeInfo"
+            :to="`/help/runtimes/${runtimeInfo.id}`"
+            :class="runtimeBadgeClass(site.runtime)"
+            title="How this runtime works"
+          >
+            {{ runtimeInfo.label }}
+          </NuxtLink>
+          <span v-else class="badge">{{ site.runtime || '—' }}</span>
           <span v-if="site.pendingDeleteAt" class="badge badge-pending">
             Pending delete — expires {{ formatDate(site.pendingDeleteExpiresAt || undefined) }}
           </span>
@@ -54,8 +49,8 @@
             <dt>Created</dt>
             <dd>{{ formatDate(site.createdAt) }}</dd>
           </div>
-          <div v-if="site.runtime === 'node' && resources">
-            <dt>Container limits</dt>
+          <div v-if="resources">
+            <dt>Site limits</dt>
             <dd>{{ limitsSummary }}</dd>
           </div>
           <div v-if="site.githubUrl">
@@ -70,32 +65,32 @@
               >{{ site.githubUrl }}</a>
             </dd>
           </div>
+          <div v-if="site.githubUrl">
+            <dt>Branch</dt>
+            <dd>{{ site.branch || 'default' }}</dd>
+          </div>
         </dl>
       </header>
 
-      <div
-        v-if="site.suspendedAt && !site.pendingDeleteAt && !msg"
-        class="alert alert-error"
-      >
+      <div v-if="site.runtimeProblem" class="alert alert-error">{{ site.runtimeProblem }}</div>
+      <div v-if="site.suspendedAt && !site.pendingDeleteAt && !msg" class="alert alert-error">
         This website is suspended (inactive). It is offline and not using CPU or RAM. Unsuspend to bring it back online.
       </div>
 
       <PageAlert :message="msg" :success="ok" :alert-key="alertKey" @dismiss="clearAlert" />
 
-      <section v-if="!site.pendingDeleteAt && !site.suspendedAt" class="section">
-        <h2 class="section-title">Deploy &amp; code</h2>
+      <section v-if="active && !site.runtimeProblem" class="section">
+        <h2 class="section-title">Deploy</h2>
         <div class="tile-grid">
-          <!-- PHP: Update from Git only. Node: pull / rebuild / pull+rebuild. -->
-          <button
-            v-if="site.runtime === 'php' || site.githubUrl"
-            type="button"
-            class="tile"
-            :disabled="busy"
-            @click="openUpdate"
-          >
+          <button type="button" class="tile" :disabled="busy" @click="openDeploy">
             <AppIcon name="git-pull" :size="22" />
-            <span class="tile-title">Update from Git</span>
-            <span class="tile-desc">{{ site.runtime === 'php' ? 'Pull latest from GitHub' : 'Pull latest commit' }}</span>
+            <span class="tile-title">Deploy</span>
+            <span class="tile-desc">{{ site.githubUrl ? 'Build the latest commit and switch' : 'Build apps/' + site.domain + ' and switch' }}</span>
+          </button>
+          <button type="button" class="tile" :disabled="busy || !hasActiveRelease" @click="applyNow">
+            <AppIcon name="wrench" :size="22" />
+            <span class="tile-title">Apply env &amp; limits</span>
+            <span class="tile-desc">Re-create the running release, no rebuild</span>
           </button>
           <button
             v-if="site.runtime === 'php'"
@@ -108,47 +103,24 @@
             <span class="tile-title">Fix permissions</span>
             <span class="tile-desc">Repair owner/mode after FTP or manual upload</span>
           </button>
-          <button
-            v-if="site.runtime === 'node'"
-            type="button"
-            class="tile"
-            :disabled="busy"
-            @click="openRebuild"
-          >
-            <AppIcon name="wrench" :size="22" />
-            <span class="tile-title">Rebuild</span>
-            <span class="tile-desc">npm install &amp; build</span>
-          </button>
-          <button
-            v-if="site.runtime === 'node' && site.githubUrl"
-            type="button"
-            class="tile"
-            :disabled="busy"
-            @click="openFullUpdate"
-          >
-            <AppIcon name="layers" :size="22" />
-            <span class="tile-title">Update</span>
-            <span class="tile-desc">Pull from Git then rebuild</span>
-          </button>
-          <button
-            v-if="site.runtime === 'node' && !site.githubUrl"
-            type="button"
-            class="tile"
-            :disabled="busy"
-            @click="openUpdate"
-          >
-            <AppIcon name="git-pull" :size="22" />
-            <span class="tile-title">No Git remote</span>
-            <span class="tile-desc">Click to add a GitHub URL and pull, or deploy to apps/{{ site.domain }}/</span>
-          </button>
         </div>
       </section>
+
+      <SiteRuntimePanel
+        v-if="!site.pendingDeleteAt && !site.runtimeProblem"
+        ref="runtimePanel"
+        :domain="domainParam"
+        :disabled="busy || !active"
+        @started="onRuntimeOpStarted"
+        @error="(m: string) => showAlert(m, false)"
+        @loaded="onRuntimeLoaded"
+      />
 
       <section v-if="site.pendingDeleteAt" class="section">
         <h2 class="section-title">Pending deletion</h2>
         <p class="section-intro">
           This site is offline. Restore within 24 hours or it will be permanently deleted
-          (including apps, containers, and linked MariaDB databases).
+          (including apps, containers, releases and linked MariaDB databases).
         </p>
         <div class="tile-grid">
           <button type="button" class="tile" :disabled="busy" @click="restoreSite">
@@ -164,28 +136,39 @@
         </div>
       </section>
 
-      <section v-if="site.runtime === 'node' && !site.pendingDeleteAt && !site.suspendedAt" class="section">
+      <section v-if="active && !site.runtimeProblem" class="section">
         <h2 class="section-title">Configuration</h2>
         <div class="tile-grid">
-          <button type="button" class="tile" :disabled="busy" @click="routingOpen = true">
-            <AppIcon name="globe" :size="22" />
-            <span class="tile-title">Wildcard</span>
-            <span class="tile-desc">Wildcard &amp; DNS</span>
-          </button>
           <button type="button" class="tile" :disabled="busy" @click="envOpen = true">
             <AppIcon name="edit" :size="22" />
-            <span class="tile-title">Environment</span>
-            <span class="tile-desc">Edit .env</span>
+            <span class="tile-title">Env groups</span>
+            <span class="tile-desc">Environment variables (encrypted)</span>
           </button>
-          <button type="button" class="tile" :disabled="busy" @click="resourcesOpen = true">
+          <button type="button" class="tile" :disabled="busy" @click="integrationsOpen = true">
+            <AppIcon name="shield" :size="22" />
+            <span class="tile-title">Integrations</span>
+            <span class="tile-desc">Webhook, site key, registry, database access</span>
+          </button>
+          <button type="button" class="tile" :disabled="busy" @click="routingOpen = true">
+            <AppIcon name="globe" :size="22" />
+            <span class="tile-title">Public domains</span>
+            <span class="tile-desc">Wildcard &amp; extra domains</span>
+          </button>
+          <button
+            v-if="runtimeInfo?.hasContainers"
+            type="button"
+            class="tile"
+            :disabled="busy"
+            @click="resourcesOpen = true"
+          >
             <AppIcon name="cpu" :size="22" />
             <span class="tile-title">Resources</span>
-            <span class="tile-desc">CPU, RAM, disk limits</span>
+            <span class="tile-desc">CPU and RAM ceiling for the site</span>
           </button>
         </div>
       </section>
 
-      <section v-if="site.runtime === 'php' && !site.pendingDeleteAt && !site.suspendedAt" class="section">
+      <section v-if="site.runtime === 'php' && active" class="section">
         <h2 class="section-title">PHP setup</h2>
         <ol class="php-setup">
           <li>
@@ -193,11 +176,11 @@
             <pre class="php-tree" aria-label="Example directory tree">├── .gitignore
 ├── README.md
 └── public/
-    └── wp-config.php</pre>
+    └── index.php</pre>
           </li>
           <li>
-            Set <code>DB_HOST</code> to <code>mariadb</code> (not <code>localhost</code>). Example:
-            <pre class="php-tree" aria-label="DB_HOST example">define( 'DB_HOST', 'mariadb' );</pre>
+            Turn on <strong>Integrations → Database access</strong>, then set <code>DB_HOST</code> to
+            <code>mariadb</code> (not <code>localhost</code>).
           </li>
         </ol>
       </section>
@@ -205,26 +188,18 @@
       <section class="section">
         <h2 class="section-title">Others</h2>
         <div class="tile-grid">
-          <NuxtLink
-            :to="`/websites/${encodeURIComponent(site.domain)}/files`"
-            class="tile"
-          >
+          <NuxtLink :to="`/websites/${encodeURIComponent(site.domain)}/files`" class="tile">
             <AppIcon name="folder" :size="22" />
             <span class="tile-title">File manager</span>
             <span class="tile-desc">Browse apps/{{ site.domain }}/</span>
           </NuxtLink>
-          <button
-            v-if="site.runtime === 'node'"
-            type="button"
-            class="tile"
-            @click="logOpen = true"
-          >
+          <button type="button" class="tile" @click="logOpen = true">
             <AppIcon name="eye" :size="22" />
-            <span class="tile-title">Application logs</span>
-            <span class="tile-desc">Build &amp; container output</span>
+            <span class="tile-title">Logs</span>
+            <span class="tile-desc">Deploy, rollback{{ runtimeInfo?.hasContainers ? ' & container output' : '' }}</span>
           </button>
           <button
-            v-if="!site.pendingDeleteAt && !site.suspendedAt"
+            v-if="active"
             type="button"
             class="tile"
             :class="{ 'tile--locked': scanLocked }"
@@ -236,13 +211,7 @@
             <span class="tile-desc">ClamAV malware scan for this site</span>
             <span v-if="scanLocked" class="scan-badge scan-badge--running">Scanning…</span>
           </button>
-          <button
-            v-if="!site.pendingDeleteAt && !site.suspendedAt"
-            type="button"
-            class="tile"
-            :disabled="busy"
-            @click="openSuspend"
-          >
+          <button v-if="active" type="button" class="tile" :disabled="busy" @click="openSuspend">
             <AppIcon name="pause" :size="22" />
             <span class="tile-title">Suspend</span>
             <span class="tile-desc">Take offline — no CPU or RAM</span>
@@ -258,19 +227,6 @@
             <span class="tile-title">Unsuspend</span>
             <span class="tile-desc">Bring site back online</span>
           </button>
-        </div>
-      </section>
-
-      <section class="section">
-        <h2 class="section-title">Coming soon</h2>
-        <p class="section-intro">Planned areas for future releases — not available yet.</p>
-        <div class="tile-grid tile-grid--soon">
-          <div v-for="item in comingSoon" :key="item.title" class="tile tile--soon">
-            <AppIcon :name="item.icon" :size="22" />
-            <span class="tile-title">{{ item.title }}</span>
-            <span class="tile-desc">{{ item.desc }}</span>
-            <span class="soon-badge">Soon</span>
-          </div>
         </div>
       </section>
 
@@ -291,13 +247,27 @@
     <SiteOpStreamModal
       :open="!!streamOp"
       :domain="domainParam"
-      :op="streamOp ?? 'rebuild'"
+      :op="streamOp ?? 'deploy'"
       :resume="streamResume"
       @close="onStreamClose"
       @done="onStreamDone"
     />
-    <SiteEnvEditModal :open="envOpen" :domain="domainParam" @close="envOpen = false" @saved="onEnvSaved" />
-    <SiteLogViewModal :open="logOpen" :domain="domainParam" @close="logOpen = false" />
+    <SiteEnvGroupsModal :open="envOpen" :domain="domainParam" @close="envOpen = false" @saved="onEnvSaved" />
+    <SiteIntegrationsModal
+      :open="integrationsOpen"
+      :domain="domainParam"
+      :github-url="site?.githubUrl"
+      :settings="runtimeView?.settings ?? null"
+      @close="integrationsOpen = false"
+      @changed="reloadRuntime"
+    />
+    <SiteLogViewModal
+      :open="logOpen"
+      :domain="domainParam"
+      :has-containers="runtimeInfo?.hasContainers !== false"
+      :show-fix-permissions="site?.runtime === 'php'"
+      @close="logOpen = false"
+    />
     <SiteRoutingModal
       :open="routingOpen"
       :domain="domainParam"
@@ -311,140 +281,46 @@
       @saved="onResourcesSaved"
     />
 
-    <div v-if="rebuildOpen" class="modal-backdrop" @click.self="rebuildOpen = false">
-      <div class="modal card rebuild-modal" role="dialog" aria-labelledby="rebuild-title">
-        <h2 id="rebuild-title">Rebuild</h2>
-        <p class="muted rebuild-intro">
-          <code>npm install</code> and <code>npm run build</code> for <strong>{{ site?.domain }}</strong>.
-          Choose how dependencies are handled.
-        </p>
-
-        <fieldset class="rebuild-mode-group">
-          <legend class="label">node_modules</legend>
-          <label
-            v-for="opt in rebuildModeOptions"
-            :key="opt.value"
-            class="rebuild-mode-option"
-            :class="{ 'rebuild-mode-option--active': nodeModulesMode === opt.value }"
-          >
-            <input
-              v-model="nodeModulesMode"
-              class="rebuild-mode-input"
-              type="radio"
-              name="node-modules-mode"
-              :value="opt.value"
-            />
-            <span class="rebuild-mode-body">
-              <span class="rebuild-mode-title">
-                {{ opt.title }}
-                <span v-if="opt.recommended" class="rebuild-mode-badge">Recommended</span>
-              </span>
-              <span class="rebuild-mode-desc">{{ opt.desc }}</span>
-            </span>
-          </label>
-        </fieldset>
-
-        <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" @click="rebuildOpen = false">Cancel</button>
-          <button type="button" class="btn btn-primary" :disabled="busy" @click="confirmRebuild">
-            Start rebuild
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="updateOpen" class="modal-backdrop" @click.self="closeUpdateModal">
-      <div class="modal card" :class="{ 'rebuild-modal': updateMode === 'full' }" role="dialog">
-        <h2>
-          {{
-            updateMode === 'full'
-              ? 'Update'
-              : site?.githubUrl
-                ? 'Update from Git'
-                : 'Add Git remote'
-          }}
-        </h2>
+    <div v-if="deployOpen" class="modal-backdrop" @click.self="deployOpen = false">
+      <div class="modal card" role="dialog" aria-labelledby="deploy-title">
+        <h2 id="deploy-title">Deploy</h2>
         <p class="muted">
-          <template v-if="updateMode === 'full'">
-            Pull latest code then rebuild <strong>{{ site?.domain }}</strong>
-          </template>
-          <template v-else-if="site?.githubUrl">
-            Pull latest code for <strong>{{ site?.domain }}</strong>
-          </template>
-          <template v-else>
-            Connect a GitHub repository and pull code for <strong>{{ site?.domain }}</strong>
-          </template>
+          Build a new release of <strong>{{ site?.domain }}</strong>, check health, then switch traffic.
+          The running release stays up until the new one is healthy.
+          <NuxtLink to="/help/deploy">Help</NuxtLink>
         </p>
         <div class="field">
-          <label class="label">Repository URL</label>
+          <label class="label" for="deploy-repo">Repository URL</label>
           <input
-            v-model="updateGithubUrl"
+            id="deploy-repo"
+            v-model="deployGithubUrl"
             class="input"
             type="url"
-            placeholder="https://github.com/user/repo.git"
+            placeholder="Empty = deploy the files in apps/<domain>/"
             autocomplete="off"
           />
         </div>
-        <div class="field">
-          <label class="label">GitHub token (PAT)</label>
-          <input v-model="updateToken" class="input" type="password" autocomplete="off" />
-        </div>
-        <div class="field update-options">
-          <label class="checkbox-label">
-            <input v-model="updateSaveToken" type="checkbox" />
-            Save token
-          </label>
-          <p class="hint">Remember in this browser and fill the field next time.</p>
-          <label class="checkbox-label">
-            <input v-model="updateGitCheckout" type="checkbox" />
-            Checkout (git)
-          </label>
-          <p class="hint">
-            <template v-if="site?.runtime === 'node'">
-              Run <code>git restore .</code> before pull — discards local changes (e.g. after Rebuild modified
-              <code>package-lock.json</code>).
-            </template>
-            <template v-else>
-              Run <code>git restore .</code> before pull — discards local changes in
-              <code>apps/{{ site?.domain }}/</code>.
-            </template>
-          </p>
-        </div>
-        <fieldset v-if="updateMode === 'full'" class="rebuild-mode-group">
-          <legend class="label">node_modules</legend>
-          <label
-            v-for="opt in rebuildModeOptions"
-            :key="opt.value"
-            class="rebuild-mode-option"
-            :class="{ 'rebuild-mode-option--active': nodeModulesMode === opt.value }"
-          >
-            <input
-              v-model="nodeModulesMode"
-              class="rebuild-mode-input"
-              type="radio"
-              name="full-update-node-modules-mode"
-              :value="opt.value"
-            />
-            <span class="rebuild-mode-body">
-              <span class="rebuild-mode-title">
-                {{ opt.title }}
-                <span v-if="opt.recommended" class="rebuild-mode-badge">Recommended</span>
-              </span>
-              <span class="rebuild-mode-desc">{{ opt.desc }}</span>
-            </span>
-          </label>
-        </fieldset>
+        <template v-if="deployGithubUrl.trim()">
+          <div class="field">
+            <label class="label" for="deploy-branch">Branch</label>
+            <input id="deploy-branch" v-model="deployBranch" class="input" placeholder="Empty = default branch" />
+          </div>
+          <div class="field">
+            <label class="label" for="deploy-ref">Commit or tag (optional)</label>
+            <input id="deploy-ref" v-model="deployRef" class="input" placeholder="Empty = latest commit of the branch" />
+          </div>
+          <div class="field">
+            <label class="label" for="deploy-token">GitHub token (private repo)</label>
+            <input id="deploy-token" v-model="deployToken" class="input" type="password" autocomplete="off" />
+            <label class="checkbox-label">
+              <input v-model="deploySaveToken" type="checkbox" />
+              Save token in this browser
+            </label>
+          </div>
+        </template>
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" @click="closeUpdateModal">Cancel</button>
-          <button type="button" class="btn btn-primary" :disabled="busy" @click="confirmUpdate">
-            {{
-              updateMode === 'full'
-                ? 'Update'
-                : site?.githubUrl
-                  ? 'Pull from Git'
-                  : 'Add & pull'
-            }}
-          </button>
+          <button type="button" class="btn btn-ghost" @click="deployOpen = false">Cancel</button>
+          <button type="button" class="btn btn-primary" :disabled="busy" @click="confirmDeploy">Deploy</button>
         </div>
       </div>
     </div>
@@ -454,13 +330,11 @@
         <h2 id="suspend-title">Suspend website</h2>
         <p class="muted">
           <strong>{{ site?.domain }}</strong> will go offline completely: nginx stops serving traffic
-          <template v-if="site?.runtime === 'node'"> and the Node container is stopped</template>.
+          <template v-if="runtimeInfo?.hasContainers"> and its containers are stopped</template>.
           It will not use CPU or RAM until you Unsuspend.
         </p>
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="busy" @click="suspendOpen = false">
-            Cancel
-          </button>
+          <button type="button" class="btn btn-ghost" :disabled="busy" @click="suspendOpen = false">Cancel</button>
           <button type="button" class="btn btn-primary" :disabled="busy" @click="confirmSuspend">
             {{ busy ? 'Suspending…' : 'Suspend' }}
           </button>
@@ -473,13 +347,11 @@
         <h2 id="unsuspend-title">Unsuspend website</h2>
         <p class="muted">
           Bring <strong>{{ site?.domain }}</strong> back online: restore nginx
-          <template v-if="site?.runtime === 'node'"> and start the Node container</template>.
+          <template v-if="runtimeInfo?.hasContainers"> and start the active release</template>.
           This may take a moment.
         </p>
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="busy" @click="unsuspendOpen = false">
-            Cancel
-          </button>
+          <button type="button" class="btn btn-ghost" :disabled="busy" @click="unsuspendOpen = false">Cancel</button>
           <button type="button" class="btn btn-primary" :disabled="busy" @click="confirmUnsuspend">
             {{ busy ? 'Unsuspending…' : 'Unsuspend' }}
           </button>
@@ -497,7 +369,8 @@
             </p>
             <ul class="delete-list">
               <li>Panel registry, nginx, <code>apps/{{ site?.domain }}/</code></li>
-              <li v-if="site?.runtime === 'node'">Docker service &amp; compose fragment</li>
+              <li v-if="runtimeInfo?.hasContainers">Containers, images, networks and volumes of every release</li>
+              <li>Env groups, webhook, site API keys</li>
               <li>Linked MariaDB databases &amp; users</li>
               <li>Routing, resource limits, site logs</li>
             </ul>
@@ -508,8 +381,8 @@
               permanent deletion. You can Restore anytime within that window.
             </p>
             <ul class="delete-list">
-              <li>Public access stops (nginx + container offline)</li>
-              <li>Apps, compose, routing, and linked MariaDB are kept until purge</li>
+              <li>Public access stops (nginx + containers offline)</li>
+              <li>Apps, releases, env groups, routing, and linked MariaDB are kept until purge</li>
               <li>After 24 hours (or Delete forever), everything is removed</li>
             </ul>
           </template>
@@ -553,42 +426,22 @@
 </template>
 
 <script setup lang="ts">
+import type { SiteOpKind } from '~/components/SiteOpStreamModal.vue'
+import type { RuntimeViewData } from '~/components/SiteRuntimePanel.vue'
+
 type Site = {
   domain: string
   runtime: string
   githubUrl?: string
+  branch?: string
   createdAt?: string
   pendingDeleteAt?: string | null
   pendingDeleteExpiresAt?: string | null
   suspendedAt?: string | null
+  runtimeProblem?: string | null
 }
 type Resources = { cpuLimit: number; memoryMb: number; diskGb: number; appDirBytes?: number | null }
-type SiteOpKind = 'update' | 'rebuild' | 'fix-permissions' | 'create'
-type NodeModulesMode = 'auto' | 'keep' | 'clean'
-
-const rebuildModeOptions: {
-  value: NodeModulesMode
-  title: string
-  desc: string
-  recommended?: boolean
-}[] = [
-  {
-    value: 'auto',
-    title: 'Auto',
-    desc: 'Keep node_modules when possible; delete and retry only if install fails.',
-    recommended: true
-  },
-  {
-    value: 'keep',
-    title: 'Keep',
-    desc: 'Never delete node_modules — fastest when dependencies rarely change.'
-  },
-  {
-    value: 'clean',
-    title: 'Clean',
-    desc: 'Delete node_modules and .nuxt, then reinstall all dependencies — slowest, most reliable.'
-  }
-]
+type RuntimePanelRef = { reload: () => Promise<void> }
 
 const route = useRoute()
 const domainParam = computed(() => decodeURIComponent(String(route.params.domain || '')))
@@ -602,6 +455,8 @@ const { data, pending, error, refresh } = await useFetch<{
 
 const site = computed(() => data.value?.site)
 const resources = computed(() => data.value?.resources)
+const runtimeInfo = computed(() => getRuntimeInfo(site.value?.runtime))
+const active = computed(() => !!site.value && !site.value.pendingDeleteAt && !site.value.suspendedAt)
 const siteLoading = computed(() => pending.value && !error.value)
 const loadError = computed(() => {
   if (!error.value) return ''
@@ -615,30 +470,56 @@ const limitsSummary = computed(() => {
   const parts: string[] = []
   if (r.cpuLimit > 0) parts.push(`${r.cpuLimit} CPU`)
   if (r.memoryMb > 0) parts.push(`${r.memoryMb} MB RAM`)
-  if (r.diskGb > 0) parts.push(`${r.diskGb} GB disk`)
   return parts.length ? parts.join(' · ') : 'Not set (unlimited)'
 })
 
-const comingSoon = [
-  { icon: 'shield', title: 'SSL / TLS', desc: 'Origin certificates' },
-  { icon: 'clock', title: 'Cron jobs', desc: 'Scheduled tasks' },
-  { icon: 'database', title: 'Linked database', desc: 'Attach MariaDB' },
-  { icon: 'mail', title: 'Email', desc: 'SMTP / mailboxes' }
-]
+const runtimePanel = ref<RuntimePanelRef | null>(null)
+const runtimeView = ref<RuntimeViewData | null>(null)
+const hasActiveRelease = computed(() => !!runtimeView.value?.activeRelease)
 
 const clamScanOpen = ref(false)
 const { msg, ok, alertKey, clearAlert, showAlert } = usePageAlert()
+const { activeScan, polling: scanPolling, startPoll: startClamPoll, resumePollIfRunning: resumeClamPoll } =
+  useClamavScan()
+const scanLocked = computed(() => scanPolling.value || activeScan.value?.status === 'running')
 
-const {
-  activeScan,
-  polling: scanPolling,
-  startPoll: startClamPoll,
-  resumePollIfRunning: resumeClamPoll
-} = useClamavScan()
+const busy = ref(false)
+const streamOp = ref<SiteOpKind | null>(null)
+const streamResume = ref(false)
+const envOpen = ref(false)
+const integrationsOpen = ref(false)
+const logOpen = ref(false)
+const routingOpen = ref(false)
+const resourcesOpen = ref(false)
+const deployOpen = ref(false)
+const deployGithubUrl = ref('')
+const deployBranch = ref('')
+const deployRef = ref('')
+const deployToken = ref('')
+const deploySaveToken = ref(false)
+const gitTokenStorage = useGitHubTokenStorage()
+const deleteOpen = ref(false)
+const suspendOpen = ref(false)
+const unsuspendOpen = ref(false)
+const deletePhase = ref<'confirm' | 'background'>('confirm')
+const deleteConfirm = ref('')
+const deleteForever = ref(false)
+const deleteInputId = `delete-confirm-${Math.random().toString(36).slice(2, 9)}`
 
-const scanLocked = computed(
-  () => scanPolling.value || activeScan.value?.status === 'running'
-)
+const deleteConfirmMatches = computed(() => {
+  const expected = site.value?.domain?.trim().toLowerCase() || ''
+  return expected.length > 0 && deleteConfirm.value.trim().toLowerCase() === expected
+})
+
+function errorText(e: unknown, fallback: string): string {
+  const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
+  return err.data?.statusMessage || err.statusMessage || fallback
+}
+
+function formatDate(iso?: string) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString('en-US')
+}
 
 function openClamScan() {
   clearAlert()
@@ -650,141 +531,85 @@ function onClamScanStarted(scanId: string) {
   startClamPoll(scanId)
 }
 
-const busy = ref(false)
-const streamOp = ref<SiteOpKind | null>(null)
-const streamResume = ref(false)
-const envOpen = ref(false)
-const logOpen = ref(false)
-const routingOpen = ref(false)
-const resourcesOpen = ref(false)
-const updateOpen = ref(false)
-const updateMode = ref<'pull' | 'full'>('pull')
-const chainRebuildAfterUpdate = ref(false)
-const rebuildOpen = ref(false)
-const nodeModulesMode = ref<NodeModulesMode>('auto')
-const updateGithubUrl = ref('')
-const updateToken = ref('')
-const updateSaveToken = ref(false)
-const updateGitCheckout = ref(false)
-const gitTokenStorage = useGitHubTokenStorage()
-const deleteOpen = ref(false)
-const suspendOpen = ref(false)
-const unsuspendOpen = ref(false)
-const deletePhase = ref<'confirm' | 'background'>('confirm')
-const deleteConfirm = ref('')
-const deleteInputId = `delete-confirm-${Math.random().toString(36).slice(2, 9)}`
-
-const deleteConfirmMatches = computed(() => {
-  const expected = site.value?.domain?.trim().toLowerCase() || ''
-  return expected.length > 0 && deleteConfirm.value.trim().toLowerCase() === expected
-})
-
-function formatDate(iso?: string) {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleString('en-US')
+function onRuntimeLoaded(view: RuntimeViewData) {
+  runtimeView.value = view
 }
 
-function fillUpdateForm() {
+async function reloadRuntime() {
+  await runtimePanel.value?.reload()
+}
+
+function startStream(op: SiteOpKind) {
+  busy.value = true
+  streamResume.value = false
+  streamOp.value = op
+}
+
+function openDeploy() {
   const domain = site.value?.domain || domainParam.value
-  updateGithubUrl.value = site.value?.githubUrl || ''
-  updateSaveToken.value = gitTokenStorage.getSavePreference(domain)
-  updateToken.value = gitTokenStorage.getSavedToken(domain)
-  updateGitCheckout.value = false
-}
-
-function openUpdate() {
-  updateMode.value = 'pull'
-  updateOpen.value = true
-  fillUpdateForm()
+  deployGithubUrl.value = site.value?.githubUrl || ''
+  deployBranch.value = site.value?.branch || ''
+  deployRef.value = ''
+  deploySaveToken.value = gitTokenStorage.getSavePreference(domain)
+  deployToken.value = gitTokenStorage.getSavedToken(domain)
+  deployOpen.value = true
   clearAlert()
 }
 
-function openFullUpdate() {
-  if (!site.value || site.value.runtime !== 'node') return
-  updateMode.value = 'full'
-  nodeModulesMode.value = 'auto'
-  updateOpen.value = true
-  fillUpdateForm()
-  clearAlert()
-}
-
-function closeUpdateModal() {
-  updateOpen.value = false
-  chainRebuildAfterUpdate.value = false
-}
-
-async function confirmUpdate() {
+async function confirmDeploy() {
   if (!site.value) return
   clearAlert()
-  const url = updateGithubUrl.value.trim()
-  if (!url) {
-    showAlert('Repository URL is required', false)
-    return
-  }
-  const token = updateToken.value.trim()
-  gitTokenStorage.persist(site.value.domain, token, updateSaveToken.value)
-  const chainRebuild = updateMode.value === 'full'
+  const url = deployGithubUrl.value.trim()
+  const token = deployToken.value.trim()
+  const ref = deployRef.value.trim()
+  if (url) gitTokenStorage.persist(site.value.domain, token, deploySaveToken.value)
   try {
-    await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/update`, {
+    const res = await $fetch<{ queued: boolean }>(`/api/websites/${encodeURIComponent(site.value.domain)}/deploy`, {
       method: 'POST',
       body: {
-        githubUrl: url,
-        githubToken: token || undefined,
-        gitDiscardLocal: updateGitCheckout.value
+        githubUrl: url || undefined,
+        branch: url ? deployBranch.value.trim() : undefined,
+        ref: ref || undefined,
+        githubToken: token || undefined
       }
     })
-    updateOpen.value = false
-    chainRebuildAfterUpdate.value = chainRebuild
-    busy.value = true
-    streamResume.value = false
-    streamOp.value = 'update'
+    deployOpen.value = false
     await refresh()
+    if (res.queued) {
+      showAlert('Another operation is running — this deploy is queued and starts right after it.', true)
+      await reloadRuntime()
+      return
+    }
+    startStream('deploy')
   } catch (e: unknown) {
-    chainRebuildAfterUpdate.value = false
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    showAlert(err.data?.statusMessage || err.statusMessage || 'Could not start pull', false)
+    showAlert(errorText(e, 'Could not start deploy'), false)
   }
+}
+
+async function applyNow() {
+  if (!site.value) return
+  clearAlert()
+  try {
+    await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/apply`, { method: 'POST' })
+    startStream('rollback')
+  } catch (e: unknown) {
+    showAlert(errorText(e, 'Could not apply'), false)
+  }
+}
+
+function onRuntimeOpStarted(payload: { op: 'rollback' }) {
+  clearAlert()
+  startStream(payload.op)
 }
 
 async function startFixPermissions() {
   if (!site.value || site.value.runtime !== 'php') return
   clearAlert()
   try {
-    await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/fix-permissions`, {
-      method: 'POST'
-    })
-    busy.value = true
-    streamResume.value = false
-    streamOp.value = 'fix-permissions'
+    await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/fix-permissions`, { method: 'POST' })
+    startStream('fix-permissions')
   } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    showAlert(err.data?.statusMessage || err.statusMessage || 'Could not start fix permissions', false)
-  }
-}
-
-function openRebuild() {
-  if (!site.value || site.value.runtime !== 'node') return
-  nodeModulesMode.value = 'auto'
-  rebuildOpen.value = true
-  clearAlert()
-}
-
-async function confirmRebuild() {
-  if (!site.value || site.value.runtime !== 'node') return
-  rebuildOpen.value = false
-  clearAlert()
-
-  try {
-    await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/rebuild`, {
-      method: 'POST',
-      body: { nodeModulesMode: nodeModulesMode.value },
-    })
-    busy.value = true
-    streamResume.value = false
-    streamOp.value = 'rebuild'
-  } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    showAlert(err.data?.statusMessage || err.statusMessage || 'Could not start rebuild', false)
+    showAlert(errorText(e, 'Could not start fix permissions'), false)
   }
 }
 
@@ -792,71 +617,39 @@ function onStreamClose() {
   busy.value = false
   streamOp.value = null
   streamResume.value = false
-  chainRebuildAfterUpdate.value = false
+  void reloadRuntime()
 }
 
-async function onStreamDone(payload: { ok: boolean; message: string }) {
-  if (payload.ok && chainRebuildAfterUpdate.value && streamOp.value === 'update' && site.value) {
-    chainRebuildAfterUpdate.value = false
-    try {
-      await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/rebuild`, {
-        method: 'POST',
-        body: { nodeModulesMode: nodeModulesMode.value },
-      })
-      busy.value = true
-      streamResume.value = false
-      streamOp.value = 'rebuild'
-      return
-    } catch (e: unknown) {
-      busy.value = false
-      streamOp.value = null
-      streamResume.value = false
-      const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-      showAlert(
-        err.data?.statusMessage || err.statusMessage || 'Pull succeeded but could not start rebuild',
-        false
-      )
-      return
-    }
-  }
-
+function onStreamDone(payload: { ok: boolean; message: string }) {
   busy.value = false
-  chainRebuildAfterUpdate.value = false
   if (payload.ok) streamOp.value = null
   showAlert(payload.message, payload.ok)
+  void reloadRuntime()
 }
 
-// Resume console after refresh if a site op is still running or failed (same idea as Update Dpanel).
+// Resume the console after F5 if a site op is still running or failed.
 onMounted(() => {
   if (!import.meta.client || !domainParam.value) return
   void resumeClamPoll()
-  void $fetch<{ status?: string; op?: string }>(
-    `/api/websites/${encodeURIComponent(domainParam.value)}/operation`
-  )
+  void $fetch<{ status?: string; op?: string }>(`/api/websites/${encodeURIComponent(domainParam.value)}/operation`)
     .then((s) => {
       const op = s.op
-      if (
-        op !== 'update' &&
-        op !== 'rebuild' &&
-        op !== 'fix-permissions' &&
-        op !== 'create'
-      ) {
-        return
-      }
+      if (op !== 'deploy' && op !== 'rollback' && op !== 'fix-permissions') return
       if (s.status !== 'running' && s.status !== 'error') return
       busy.value = true
       streamResume.value = true
-      streamOp.value = op as SiteOpKind
+      streamOp.value = op
     })
     .catch(() => {})
 })
 
-function onEnvSaved(payload: { restarted: boolean }) {
-  envOpen.value = false
-  showAlert(
-    payload.restarted ? '.env saved and app restarted' : '.env saved — restart or Rebuild to apply',
-    true
-  )
+function onEnvSaved(payload: { group: string; applied: boolean }) {
+  if (payload.applied) {
+    envOpen.value = false
+    startStream('rollback')
+    return
+  }
+  showAlert(`Env group "${payload.group}" saved — applies at the next deploy (or Apply env & limits)`, true)
 }
 
 function onRoutingSaved() {
@@ -867,10 +660,9 @@ function onRoutingSaved() {
 async function onResourcesSaved() {
   resourcesOpen.value = false
   await refresh()
-  showAlert('Resource limits saved and container updated', true)
+  await reloadRuntime()
+  showAlert('Resource limits saved and applied to the running containers', true)
 }
-
-const deleteForever = ref(false)
 
 function openDelete() {
   deleteForever.value = false
@@ -904,8 +696,7 @@ async function restoreSite() {
     showAlert(`Restored ${site.value.domain}`, true)
     await refresh()
   } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    showAlert(err.data?.statusMessage || err.statusMessage || 'Restore failed', false)
+    showAlert(errorText(e, 'Restore failed'), false)
   } finally {
     busy.value = false
   }
@@ -923,11 +714,9 @@ async function confirmSuspend() {
   try {
     await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/suspend`, { method: 'POST' })
     suspendOpen.value = false
-    // Status banner (alert-error) is the feedback — avoid stacking with PageAlert
     await refresh()
   } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    showAlert(err.data?.statusMessage || err.statusMessage || 'Suspend failed', false)
+    showAlert(errorText(e, 'Suspend failed'), false)
   } finally {
     busy.value = false
   }
@@ -948,8 +737,7 @@ async function confirmUnsuspend() {
     showAlert(`Unsuspended ${site.value.domain}`, true)
     await refresh()
   } catch (e: unknown) {
-    const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-    showAlert(err.data?.statusMessage || err.statusMessage || 'Unsuspend failed', false)
+    showAlert(errorText(e, 'Unsuspend failed'), false)
   } finally {
     busy.value = false
   }
@@ -975,8 +763,7 @@ function confirmDelete() {
       }
     })
     .catch((e: unknown) => {
-      const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-      showAlert(err.data?.statusMessage || err.statusMessage || 'Delete failed', false)
+      showAlert(errorText(e, 'Delete failed'), false)
       deletePhase.value = 'confirm'
     })
 }
@@ -999,7 +786,7 @@ function confirmDelete() {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   color: var(--muted);
   text-decoration: none;
 }
@@ -1018,21 +805,20 @@ function confirmDelete() {
   margin-bottom: 1rem;
 }
 .site-header h1 {
-  font-size: 1.45rem;
   word-break: break-word;
 }
 .meta-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem 2rem;
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
 }
 .meta-grid > div {
   min-width: 0;
   max-width: min(100%, 22rem);
 }
 .meta-grid dt {
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
@@ -1054,19 +840,19 @@ function confirmDelete() {
   margin-bottom: 2rem;
 }
 .section-title {
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   margin-bottom: 0.75rem;
   color: var(--text);
 }
 .section-intro {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--muted);
   margin: -0.35rem 0 0.75rem;
 }
 .php-setup {
   margin: 0;
   padding-left: 1.25rem;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--muted);
   line-height: 1.45;
 }
@@ -1077,7 +863,6 @@ function confirmDelete() {
   margin-bottom: 0;
 }
 .php-setup code {
-  font-size: 0.8rem;
   color: var(--text);
 }
 .php-tree {
@@ -1086,7 +871,7 @@ function confirmDelete() {
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg-subtle);
-  font-size: 0.76rem;
+  font-size: var(--text-xs);
   line-height: 1.4;
   overflow-x: auto;
   white-space: pre;
@@ -1126,20 +911,12 @@ a.tile {
   text-decoration: none;
   color: inherit;
 }
-.tile--muted {
-  cursor: default;
-  opacity: 0.75;
-}
 .tile--danger {
   border-color: rgba(220, 38, 38, 0.35);
 }
 .tile--danger:hover:not(:disabled) {
   border-color: rgba(220, 38, 38, 0.65);
   background: rgba(220, 38, 38, 0.06);
-}
-.tile--soon {
-  cursor: default;
-  opacity: 0.65;
 }
 .tile--locked {
   opacity: 0.75;
@@ -1148,7 +925,7 @@ a.tile {
   position: absolute;
   top: 0.65rem;
   right: 0.65rem;
-  font-size: 0.62rem;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 0.15rem 0.4rem;
@@ -1161,24 +938,12 @@ a.tile {
 }
 .tile-title {
   font-weight: 600;
-  font-size: 0.92rem;
+  font-size: var(--text-md);
 }
 .tile-desc {
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.35;
-}
-.soon-badge {
-  position: absolute;
-  top: 0.65rem;
-  right: 0.65rem;
-  font-size: 0.62rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.15rem 0.4rem;
-  border-radius: 4px;
-  background: var(--border);
-  color: var(--muted);
 }
 .section--danger {
   padding-top: 1.5rem;
@@ -1207,32 +972,15 @@ a.tile {
 .modal .field {
   margin-top: 1rem;
 }
-.update-options {
-  margin-top: 0.75rem;
-}
-.update-options .checkbox-label {
+.checkbox-label {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-weight: 500;
-  font-size: 0.88rem;
+  margin-top: 0.5rem;
   cursor: pointer;
-  margin-top: 0.65rem;
 }
-.update-options .checkbox-label:first-of-type {
-  margin-top: 0;
-}
-.update-options .checkbox-label input {
+.checkbox-label input {
   width: auto;
-}
-.update-options .hint {
-  margin: 0.25rem 0 0 1.55rem;
-  font-size: 0.78rem;
-  color: var(--muted);
-  line-height: 1.4;
-}
-.modal .field code {
-  font-size: 0.85em;
 }
 .modal-backdrop {
   position: fixed;
@@ -1248,87 +996,6 @@ a.tile {
   width: 100%;
   max-width: 480px;
 }
-.rebuild-modal {
-  max-width: 440px;
-}
-.rebuild-intro {
-  margin: 0 0 0.25rem;
-  font-size: 0.88rem;
-  line-height: 1.45;
-}
-.rebuild-mode-group {
-  margin: 1rem 0 0;
-  padding: 0;
-  border: none;
-  min-width: 0;
-}
-.rebuild-mode-group .label {
-  margin-bottom: 0.5rem;
-}
-.rebuild-mode-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  margin-top: 0.5rem;
-  padding: 0.75rem 0.85rem;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  cursor: pointer;
-  transition:
-    border-color 0.15s,
-    background 0.15s,
-    box-shadow 0.15s;
-}
-.rebuild-mode-option:first-of-type {
-  margin-top: 0;
-}
-.rebuild-mode-option:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: var(--surface-elevated);
-}
-.rebuild-mode-option--active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.rebuild-mode-input {
-  flex-shrink: 0;
-  margin: 0.2rem 0 0;
-  width: 1rem;
-  height: 1rem;
-  accent-color: var(--accent);
-}
-.rebuild-mode-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  min-width: 0;
-}
-.rebuild-mode-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: var(--text);
-}
-.rebuild-mode-badge {
-  font-size: 0.62rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.12rem 0.4rem;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-}
-.rebuild-mode-desc {
-  font-size: 0.8rem;
-  line-height: 1.4;
-  color: var(--muted);
-}
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -1338,11 +1005,11 @@ a.tile {
 .delete-list {
   margin: 0.75rem 0;
   padding-left: 1.2rem;
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
 }
 .muted {
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   margin-bottom: 0.75rem;
 }
 </style>

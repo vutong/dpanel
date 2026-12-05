@@ -2,7 +2,8 @@
   <NuxtLink
     :to="to"
     :class="sub ? 'nav-link nav-link--sub' : 'nav-link nav-link--main'"
-    :exact="to === '/'"
+    :exact-active-class="exact ? 'router-link-active' : undefined"
+    :active-class="exact ? 'nav-link--never' : 'router-link-active'"
   >
     <AppIcon :name="icon" :size="sub ? 16 : 18" class="nav-icon" />
     <span class="nav-label">{{ label }}</span>
@@ -16,8 +17,10 @@ withDefaults(
     icon: string
     label: string
     sub?: boolean
+    /** Highlight only on exact match (e.g. /help vs /help/runtimes). */
+    exact?: boolean
   }>(),
-  { sub: true }
+  { sub: true, exact: false }
 )
 </script>
 

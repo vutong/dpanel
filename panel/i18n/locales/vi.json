@@ -1,0 +1,46 @@
+{
+  "nav": {
+    "help": {
+      "group": "Trợ giúp",
+      "choose": "Chọn runtime",
+      "runtimes": "Các runtime",
+      "manifest": "dpanel.yml",
+      "deploy": "Deploy & env"
+    }
+  },
+  "locale": {
+    "switchTo": {
+      "en": "Switch to English",
+      "vi": "Chuyển sang Tiếng Việt"
+    }
+  },
+  "help": {
+    "chooser": {
+      "title": "Chọn runtime",
+      "lead": "Đọc từ trên xuống và dừng ở dòng đầu tiên khớp với dự án của bạn.",
+      "project": "Dự án của bạn",
+      "runtime": "Runtime"
+    },
+    "quickStart": "Bắt đầu nhanh",
+    "allRuntimes": "Tất cả runtime",
+    "runtimesLead": "Mở một runtime để xem repo cần gì và cấu hình ra sao.",
+    "notAvailable": "Chưa có",
+    "notAvailableText": "Runtime này không tồn tại hoặc chưa có trên phiên bản dpanel này.",
+    "copy": "Sao chép",
+    "copied": "Đã sao chép",
+    "problem": "Vấn đề",
+    "fix": "Cách sửa",
+    "section": {
+      "summary": "Tóm tắt",
+      "useFor": "Dùng cho",
+      "notFor": "Không dùng cho",
+      "repoNeeds": "Repo cần có",
+      "setup": "Cấu hình",
+      "portEnv": "Cổng và env",
+      "port": "Cổng",
+      "env": "Env",
+      "deploy": "Deploy",
+      "troubleshooting": "Xử lý lỗi"
+    }
+  }
+}

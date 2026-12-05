@@ -50,6 +50,12 @@ Websites
   site-restore <domain>      Restore a soft-deleted site within 24h
   site-suspend <domain>      Suspend site (offline, no CPU/RAM)
   site-unsuspend <domain>    Bring a suspended site back online
+  site-releases <domain>     List releases (id, status, commit / tag)
+  site-deploy <domain> <release>
+                             Re-run a release that already has a plan (sudo)
+  site-rollback <domain> <release>
+                             Switch back to an older release (sudo)
+  (A new deploy with a changed dpanel.yml starts from the panel: Deploy.)
 
 Security
   setpass <password>         Change panel login password
@@ -146,6 +152,29 @@ case "${CMD}" in
     ;;
   site-unsuspend)
     exec bash "${STACK_ROOT}/infra/scripts/site-unsuspend.sh" "${@:2}"
+    ;;
+  site-releases)
+    [[ -n "${2:-}" ]] || { echo "Usage: dpanel site-releases <domain>" >&2; exit 1; }
+    python3 - "${STACK_ROOT}" "${2}" <<'PY'
+import json, os, re, sys
+root, domain = sys.argv[1], sys.argv[2]
+slug = re.sub(r"[^a-zA-Z0-9-]", "", domain.replace(".", "-"))
+try:
+    st = json.load(open(os.path.join(root, "data", "panel", "site-runtime", slug + ".json")))
+except Exception:
+    sys.exit("No runtime state for %s" % domain)
+print("runtime %s, active %s (%s)" % (st.get("runtime"), st.get("activeRelease") or "-", st.get("activeColor") or "-"))
+for r in sorted(st.get("releases", []), key=lambda r: r.get("createdAt", ""), reverse=True):
+    print("%-26s %-9s %s" % (r.get("id"), r.get("status"), r.get("tag") or (r.get("commit") or "")[:12]))
+PY
+    ;;
+  site-deploy)
+    require_root site-deploy
+    STACK_ROOT="${STACK_ROOT}" bash "${STACK_ROOT}/infra/scripts/site-deploy.sh" "${@:2}"       | tee -a "${STACK_ROOT}/logs/node/site-deploy-$(echo "${2:-x}" | tr '.' '-' | tr -cd 'a-zA-Z0-9-').log"
+    ;;
+  site-rollback)
+    require_root site-rollback
+    STACK_ROOT="${STACK_ROOT}" bash "${STACK_ROOT}/infra/scripts/site-rollback.sh" "${@:2}"       | tee -a "${STACK_ROOT}/logs/node/site-rollback-$(echo "${2:-x}" | tr '.' '-' | tr -cd 'a-zA-Z0-9-').log"
     ;;
   setpass)
     exec bash "${STACK_ROOT}/infra/scripts/setpass.sh" "${2:-}"

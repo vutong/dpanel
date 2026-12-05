@@ -1,12 +1,13 @@
 # Deploy, release và rollback
 
-Áp dụng cho runtime `docker`, `compose`, `image`, `static`. Site `node` và `php` vẫn dùng Rebuild/Update hiện có cho tới giai đoạn 6.
+Áp dụng cho mọi runtime: `node`, `php`, `docker`, `compose`, `image`, `static` (từ giai đoạn 6 không còn Rebuild/Update).
 
 ## 1. Nguyên tắc
 
 - Release đang chạy không bị đụng tới cho tới khi release mới đã khỏe.
 - Lỗi ở bất kỳ bước nào thì giữ release cũ, ghi lỗi, báo trên panel.
-- Một site chỉ có một thao tác tại một thời điểm. Dùng lại khóa `site_ops_lock_acquire` và trạng thái `site_op_status_write` trong `_helpers.sh`, để `SiteOpStreamModal` và `GET /api/websites/:domain/operation` hiện tiến trình như Rebuild hiện nay.
+- Một site chỉ có một thao tác tại một thời điểm. Panel kiểm tra trạng thái `data/panel/site-ops/<domain>.json` (`site_op_status_write`) và tiến trình đang chạy (`pgrep site-(deploy|rollback|git-sync)…`, cộng đánh dấu trong tiến trình panel cho bước 1–2). Yêu cầu đến khi đang bận được lưu thành **một** yêu cầu chờ (`pending.json`), chạy ngay sau thao tác hiện tại. `SiteOpStreamModal` và `GET /api/websites/:domain/operation` hiện tiến trình.
+- Chạy `dpanel site-deploy` từ SSH không đi qua kiểm tra trên; đừng chạy song song với deploy từ panel.
 - Build dùng thêm một khóa chung cho toàn VPS (mỗi lần một build) để tránh hết RAM.
 
 ## 2. Các bước deploy
@@ -15,10 +16,10 @@ Màu mới (`<new>`) là màu khác `activeColor`. Lần đầu dùng `blue`.
 
 | # | Bước | Ai làm | Lỗi thì |
 |---|---|---|---|
-| 1 | Lấy code: `git fetch` + checkout commit của nhánh đã chọn (runtime `image`: bỏ qua) | `site-deploy.sh` (dùng `_github.sh` hiện có) | Dừng |
+| 1 | Lấy code: `git fetch` + `checkout --force --detach` commit của nhánh đã chọn (runtime `image` không có repo: bỏ qua). Site không có GitHub thì dùng file trong `apps/<domain>/` | Panel gọi `site-git-sync.sh` (token chỉ qua env, không lưu) | Dừng |
 | 2 | Đọc `dpanel.yml`, kiểm tra, ghi `plans/<release>.json`, ghi release `building` | Panel (`panel/server/utils/runtime/`) | Dừng, trả danh sách lỗi |
 | 3 | Build image từng service (`docker build -t dpsite/<slug>-<svc>:<release>`), hoặc pull image với tag yêu cầu | `site-deploy.sh` | Release `failed`, dừng |
-| 4 | Ghi `compose.d/sites/<slug>.yml` cho màu mới, `docker compose -p dpsite-<slug> up -d` các service màu mới. Tạo network `dpsite-<slug>-<new>`, nối nginx vào network đó | `site-deploy.sh` | Dừng container màu mới, release `failed` |
+| 4 | Ghi `compose.d/sites/<slug>.yml` (JSON) cho màu mới. Script tạo network `dpsite-<slug>-<new>` (compose khai báo `external`), nối nginx vào, ghi override biến môi trường tạm, rồi `docker compose -p dpsite-<slug> up -d --no-build --pull never` các service màu mới. Runtime `static`: chép `static.output` vào `apps/<domain>/.releases/<release>`, không có container | `site-deploy.sh` | Dừng container màu mới, release `failed` |
 | 5 | Health check service công khai (và service có `health`) | `site-deploy.sh` | Như trên, kèm 60 dòng log cuối của container |
 | 6 | Hook `preSwitch` | `site-deploy.sh` | Như trên |
 | 7 | Ghi vhost trỏ sang màu mới, `nginx -t`, reload | Hàm vhost dùng chung | Ghi lại vhost cũ, reload, release `failed` |
@@ -85,16 +86,23 @@ Session đăng nhập trừ khi ghi khác.
 | Endpoint | Nhiệm vụ |
 |---|---|
 | `GET /api/websites/:domain/runtime` | Manifest đã chuẩn hóa, danh sách service, release đang chạy, các release `previous`, lỗi kiểm tra gần nhất |
-| `POST /api/websites/:domain/deploy` | Bắt đầu deploy. Body `{ ref?: string }`. Trả `202` và id thao tác |
-| `POST /api/websites/:domain/rollback` | Body `{ releaseId }`. Trả `202` |
+| `POST /api/websites` | Tạo site. Body `{ domain, runtime, githubUrl?, branch?, githubToken?, deploy? }`. Có repo (hoặc PHP) thì deploy lần đầu luôn, trả `op: "deploy"` |
+| `POST /api/websites/detect` | Gợi ý runtime từ repo GitHub. Body `{ githubUrl, branch?, githubToken? }` |
+| `POST /api/websites/:domain/deploy` | Bắt đầu deploy. Body `{ ref?, tag?, githubUrl?, branch?, githubToken? }`. Trả `202`, `{ queued }` |
+| `POST /api/websites/:domain/rollback` | Body `{ releaseId }`. Trả `op: "rollback"` |
+| `POST /api/websites/:domain/apply` | Tạo lại release đang chạy với nhóm biến và giới hạn hiện tại (không build) |
 | `GET /api/websites/:domain/env-groups` | Tên nhóm và tên biến (không có giá trị) |
-| `PUT /api/websites/:domain/env-groups/:group` | Ghi biến của nhóm. Giới hạn 64 KB, tên biến `^[A-Z_][A-Z0-9_]*$` |
+| `PUT /api/websites/:domain/env-groups/:group` | Body `{ set?, text?, remove?, apply? }`: thêm / thay / xóa biến, biến khác giữ nguyên. Giới hạn 64 KB, tên biến `^[A-Z_][A-Z0-9_]*$` |
+| `DELETE /api/websites/:domain/env-groups/:group` | Xóa nhóm |
 | `POST /api/websites/:domain/env-groups/:group/reveal` | Trả giá trị một biến, ghi sự kiện bảo mật (ai xem, lúc nào) |
-| `POST /api/websites/:domain/webhook` | Tạo hoặc đổi `hookId` và secret webhook. Secret chỉ hiện một lần |
+| `POST /api/websites/:domain/webhook` | Tạo hoặc đổi `hookId` và secret webhook. Secret chỉ hiện một lần. `DELETE` tắt webhook |
+| `POST /api/websites/:domain/site-key` | Tạo API key gắn site, trả key, secret (một lần) và các dòng env |
+| `PUT /api/websites/:domain/settings` | `{ allowInternalApi?, databaseAccess? }`, chạy `site-network-ensure.sh` |
+| `PUT /api/websites/:domain/registry` | `{ server, username, token }` đăng nhập registry riêng (token mã hóa). `DELETE` quên |
 | `POST /api/hooks/github/:hookId` | Webhook GitHub (không session, kiểm tra chữ ký) |
 | `POST /api/sites/:domain/deploy` | Deploy từ CI (API key quyền `deploy` gắn site) |
 
-Mọi endpoint ghi gọi `assertSiteActive`. Các endpoint đang giới hạn bằng `assertNodeSite` mà cần cho runtime mới (resources, routing, logs) chuyển sang hàm kiểm tra theo khả năng, ví dụ `assertSiteHasHttpService`.
+Mọi endpoint ghi gọi `assertSiteActive`. Endpoint theo khả năng dùng `assertSiteHasHttpService` (routing, mọi runtime) hoặc `assertSiteHasContainers` (resources, log container; mọi runtime trừ `static`). `assertNodeSite` đã bỏ.
 
 Mỗi API mới phải ghi vào `README.md` gốc (mục API Keys) hoặc `docs/api-keys.md` nếu dùng API key.
 

@@ -11,8 +11,7 @@
 
     <div v-if="pendingCreate" class="card pending-create">
       <span>
-        {{ pendingCreate.op === 'rebuild' ? 'Building' : 'Creating' }}
-        <strong>{{ pendingCreate.domain }}</strong> in progress.
+        Deploying <strong>{{ pendingCreate.domain }}</strong> in progress.
       </span>
       <NuxtLink to="/websites/create" class="btn btn-ghost btn-sm">View log</NuxtLink>
     </div>
@@ -60,15 +59,22 @@
           <tr v-for="s in sites" :key="s.domain" :class="{ 'row-pending': !!s.pendingDeleteAt, 'row-inactive': !!s.suspendedAt && !s.pendingDeleteAt }">
             <td><strong>{{ s.domain }}</strong></td>
             <td>
-              <span :class="s.runtime === 'node' ? 'badge badge-node' : 'badge badge-php'">
+              <NuxtLink
+                v-if="getRuntimeInfo(s.runtime)"
+                :to="`/help/runtimes/${s.runtime}`"
+                :class="runtimeBadgeClass(s.runtime)"
+                title="How this runtime works"
+              >
                 {{ runtimeLabel(s.runtime) }}
-              </span>
+              </NuxtLink>
+              <span v-else class="badge">{{ s.runtime || '—' }}</span>
             </td>
             <td>
               <span v-if="s.pendingDeleteAt" class="badge badge-pending" :title="s.pendingDeleteExpiresAt || ''">
                 Pending delete
               </span>
               <span v-else-if="s.suspendedAt" class="status-inactive">Inactive</span>
+              <span v-else-if="s.runtimeProblem" class="pill pill-warn" :title="s.runtimeProblem">Needs recreate</span>
               <span v-else class="status-active">Active</span>
             </td>
             <td class="github-cell">{{ s.githubUrl || '—' }}</td>
@@ -118,13 +124,15 @@ type Site = {
   pendingDeleteAt?: string | null
   pendingDeleteExpiresAt?: string | null
   suspendedAt?: string | null
+  /** Unknown runtime or site from an older dpanel version (no runtime state). */
+  runtimeProblem?: string | null
 }
 
 const { data, pending, refresh } = useFetch<{ sites: Site[] }>('/api/websites')
 const sites = computed(() => data.value?.sites ?? [])
 const listLoading = computed(() => pending.value)
 const busy = ref('')
-const pendingCreate = ref<{ domain: string; op: 'create' | 'rebuild' } | null>(null)
+const pendingCreate = ref<{ domain: string } | null>(null)
 const createOpSession = useCreateOpSession()
 const { msg, ok, alertKey, clearAlert, showAlert } = usePageAlert()
 
@@ -136,10 +144,8 @@ onMounted(() => {
     `/api/websites/${encodeURIComponent(session.domain)}/operation`
   )
     .then((s) => {
-      if (s.status !== 'running') return
-      const op = s.op === 'rebuild' ? 'rebuild' : s.op === 'create' ? 'create' : session.op
-      if (op !== 'create' && op !== 'rebuild') return
-      pendingCreate.value = { domain: session.domain, op }
+      if (s.status !== 'running' || s.op !== 'deploy') return
+      pendingCreate.value = { domain: session.domain }
     })
     .catch(() => {})
 })

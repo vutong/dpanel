@@ -56,19 +56,10 @@
               :disabled="saving"
             />
           </div>
-          <div class="field">
-            <label class="label" for="disk-limit">Max disk (GB)</label>
-            <input
-              id="disk-limit"
-              v-model.number="diskGb"
-              class="input"
-              type="number"
-              min="0"
-              step="1"
-              :disabled="saving"
-            />
-            <p class="hint">Applies to the container storage option; folder size may differ.</p>
-          </div>
+          <p class="hint">
+            Ceiling for the whole site. It is split between the services of the running release (values set in
+            <code>dpanel.yml</code> come first). <NuxtLink to="/help/manifest#services-resources">Help</NuxtLink>
+          </p>
         </template>
       </template>
 

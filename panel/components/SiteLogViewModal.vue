@@ -70,21 +70,27 @@
 </template>
 
 <script setup lang="ts">
-type SiteLogKind = 'rebuild' | 'update' | 'create' | 'container'
+type SiteLogKind = 'deploy' | 'rollback' | 'fix-permissions' | 'cron' | 'container'
 
 const props = defineProps<{
   open: boolean
   domain: string
+  /** Static sites have no containers → no App tab. */
+  hasContainers?: boolean
+  /** PHP sites only: Fix permissions tab. */
+  showFixPermissions?: boolean
 }>()
 
 const emit = defineEmits<{ close: [] }>()
 
-const tabs: { id: SiteLogKind; label: string }[] = [
-  { id: 'container', label: 'App' },
-  { id: 'rebuild', label: 'Rebuild' },
-  { id: 'update', label: 'Git pull' },
-  { id: 'create', label: 'Create' }
-]
+const tabs = computed<{ id: SiteLogKind; label: string }[]>(() => {
+  const list: { id: SiteLogKind; label: string }[] = []
+  if (props.hasContainers !== false) list.push({ id: 'container', label: 'App' })
+  list.push({ id: 'deploy', label: 'Deploy' }, { id: 'rollback', label: 'Rollback' })
+  if (props.hasContainers !== false) list.push({ id: 'cron', label: 'Cron' })
+  if (props.showFixPermissions) list.push({ id: 'fix-permissions', label: 'Fix permissions' })
+  return list
+})
 
 const activeTab = ref<SiteLogKind>('container')
 const logText = ref('')
@@ -108,10 +114,11 @@ const tabHint = computed(() => {
     return 'Auto-refresh paused after clear — click Refresh to load new App logs'
   }
   const map: Record<SiteLogKind, string> = {
-    container: 'Docker logs (last 400 lines) — refreshes every 3s',
-    rebuild: 'logs/node/site-rebuild-*.log',
-    update: 'logs/node/site-update-*.log',
-    create: 'logs/node/site-create-*.log'
+    container: 'Docker logs of the active release (last 400 lines) — refreshes every 3s',
+    deploy: 'Last deploy — logs/node/site-deploy-*.log (per release: logs/sites/<site>/)',
+    rollback: 'Last rollback / apply — logs/node/site-rollback-*.log',
+    'fix-permissions': 'logs/node/site-fix-permissions-*.log',
+    cron: 'Cron jobs of the active release — logs/sites/<site>/cron.log'
   }
   return map[activeTab.value]
 })
@@ -187,7 +194,7 @@ function refreshNow() {
 
 async function clearLog() {
   if (clearing.value) return
-  const tab = tabs.find((t) => t.id === activeTab.value)?.label ?? activeTab.value
+  const tab = tabs.value.find((t) => t.id === activeTab.value)?.label ?? activeTab.value
   if (!import.meta.client || !confirm(`Clear ${tab} log for ${props.domain}? This cannot be undone.`)) {
     return
   }
@@ -239,7 +246,7 @@ function startSession() {
   resetLog()
   clearedNotice.value = ''
   logPaused.value = false
-  activeTab.value = 'container'
+  activeTab.value = props.hasContainers === false ? 'deploy' : 'container'
   void fetchLog(true)
   startPolling()
 }

@@ -9,7 +9,10 @@
             <span v-if="panelVersion" class="ver">v{{ panelVersion }}</span>
           </span>
         </div>
-        <ThemeToggle />
+        <div class="sidebar-head-actions">
+          <LocaleToggle />
+          <ThemeToggle />
+        </div>
       </div>
 
       <nav class="nav">
@@ -47,6 +50,15 @@
         </p>
         <SidebarNavLink to="/settings/fail2ban" icon="ban" label="Fail2ban" />
         <SidebarNavLink to="/settings/clamav" icon="scan" label="ClamAV" />
+
+        <p class="nav-section">
+          <AppIcon name="help-circle" :size="14" class="section-icon" />
+          {{ t('nav.help.group') }}
+        </p>
+        <SidebarNavLink to="/help" icon="help-circle" :label="t('nav.help.choose')" exact />
+        <SidebarNavLink to="/help/runtimes" icon="layers" :label="t('nav.help.runtimes')" />
+        <SidebarNavLink to="/help/manifest" icon="file-code" :label="t('nav.help.manifest')" />
+        <SidebarNavLink to="/help/deploy" icon="rocket" :label="t('nav.help.deploy')" />
       </nav>
 
       <button class="btn btn-ghost logout-btn" type="button" @click="logout">
@@ -65,6 +77,7 @@ import type { PanelPresenceSection } from '~/composables/usePanelPresence'
 import { PanelPresenceKey } from '~/composables/usePanelPresence'
 
 const route = useRoute()
+const { t } = useI18n()
 const showNav = computed(() => route.path !== '/login')
 
 const presenceSections = computed<PanelPresenceSection[]>(() => {
@@ -136,6 +149,12 @@ async function logout() {
   gap: 0.5rem;
   margin-bottom: 1.15rem;
   padding: 0 0.15rem;
+}
+
+.sidebar-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 .brand {

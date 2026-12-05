@@ -4,7 +4,13 @@ import { dirname, join } from 'node:path'
 import bcrypt from 'bcryptjs'
 import { stackRoot } from './stack'
 
-export type ApiKeyPermission = 'read' | 'read_write'
+/**
+ * API keys (isolation.md §3, D8): every key belongs to exactly one site. Keys without
+ * siteDomain are ignored here and removed by `dpanel update` (infra/scripts/update.sh).
+ */
+export type ApiKeyPermission = 'read' | 'read_write' | 'deploy'
+
+export const API_KEY_PERMISSIONS: readonly ApiKeyPermission[] = ['read', 'read_write', 'deploy']
 
 export type ApiKeyRecord = {
   id: string
@@ -12,6 +18,7 @@ export type ApiKeyRecord = {
   secretHash: string
   label: string
   permission: ApiKeyPermission
+  siteDomain: string
   createdAt: string
   updatedAt: string
 }
@@ -28,41 +35,47 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-function normalizePermission(raw: unknown): ApiKeyPermission {
+export function parsePermission(raw: unknown): ApiKeyPermission | null {
   const value = String(raw || '').trim()
-  if (value === 'read') return 'read'
-  return 'read_write'
+  return (API_KEY_PERMISSIONS as readonly string[]).includes(value) ? (value as ApiKeyPermission) : null
 }
 
-function permissionRank(permission: ApiKeyPermission): number {
-  return permission === 'read_write' ? 2 : 1
+/**
+ * Permission matrix: read_write includes read; deploy is separate and only opens
+ * POST /api/sites/:domain/deploy (deploy.md §4). See decision-log Q4.
+ */
+export function permissionSatisfies(actual: ApiKeyPermission, required: ApiKeyPermission): boolean {
+  if (required === 'deploy') return actual === 'deploy'
+  if (required === 'read_write') return actual === 'read_write'
+  return actual === 'read' || actual === 'read_write'
 }
 
-export function permissionSatisfies(
-  actual: ApiKeyPermission,
-  required: ApiKeyPermission,
-): boolean {
-  return permissionRank(actual) >= permissionRank(required)
+/** Pure: keep only well-formed, site-bound records (keys without siteDomain are dropped). */
+export function sanitizeKeys(raw: unknown): ApiKeyRecord[] {
+  const keys = Array.isArray((raw as ApiKeysFile | null)?.keys) ? (raw as ApiKeysFile).keys : []
+  const out: ApiKeyRecord[] = []
+  for (const k of keys) {
+    if (!k || typeof k.key !== 'string' || typeof k.secretHash !== 'string') continue
+    const siteDomain = typeof k.siteDomain === 'string' ? k.siteDomain.trim().toLowerCase() : ''
+    const permission = parsePermission(k.permission)
+    if (!siteDomain || !permission || !k.id) continue
+    out.push({
+      id: String(k.id),
+      key: String(k.key),
+      secretHash: String(k.secretHash),
+      label: String(k.label || ''),
+      permission,
+      siteDomain,
+      createdAt: String(k.createdAt || nowIso()),
+      updatedAt: String(k.updatedAt || k.createdAt || nowIso())
+    })
+  }
+  return out
 }
 
 async function readApiKeysFile(): Promise<ApiKeysFile> {
   try {
-    const raw = JSON.parse(await readFile(apiKeysPath(), 'utf8')) as ApiKeysFile
-    const keys = Array.isArray(raw?.keys) ? raw.keys : []
-    return {
-      keys: keys
-        .filter((k) => k && typeof k.key === 'string' && typeof k.secretHash === 'string')
-        .map((k) => ({
-          id: String(k.id || ''),
-          key: String(k.key),
-          secretHash: String(k.secretHash),
-          label: String(k.label || ''),
-          permission: normalizePermission(k.permission),
-          createdAt: String(k.createdAt || nowIso()),
-          updatedAt: String(k.updatedAt || k.createdAt || nowIso()),
-        }))
-        .filter((k) => k.id && k.key),
-    }
+    return { keys: sanitizeKeys(JSON.parse(await readFile(apiKeysPath(), 'utf8'))) }
   } catch {
     return { keys: [] }
   }
@@ -71,7 +84,7 @@ async function readApiKeysFile(): Promise<ApiKeysFile> {
 async function writeApiKeysFile(data: ApiKeysFile): Promise<void> {
   const path = apiKeysPath()
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, JSON.stringify({ keys: data.keys }, null, 2), 'utf8')
+  await writeFile(path, JSON.stringify({ keys: data.keys }, null, 2), { encoding: 'utf8', mode: 0o600 })
 }
 
 function toPublic(record: ApiKeyRecord): ApiKeyPublic {
@@ -80,22 +93,16 @@ function toPublic(record: ApiKeyRecord): ApiKeyPublic {
     key: record.key,
     label: record.label,
     permission: record.permission,
+    siteDomain: record.siteDomain,
     createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
+    updatedAt: record.updatedAt
   }
 }
 
-function generateApiKey(): string {
-  return `dpk_${randomBytes(24).toString('base64url')}`
-}
-
-function generateApiSecret(): string {
-  return randomBytes(32).toString('base64url')
-}
-
-export async function listApiKeys(): Promise<ApiKeyPublic[]> {
+export async function listApiKeys(siteDomain?: string): Promise<ApiKeyPublic[]> {
   const file = await readApiKeysFile()
   return file.keys
+    .filter((k) => !siteDomain || k.siteDomain === siteDomain)
     .map(toPublic)
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
 }
@@ -103,48 +110,40 @@ export async function listApiKeys(): Promise<ApiKeyPublic[]> {
 export async function createApiKey(input: {
   label?: string
   permission?: unknown
+  siteDomain: string
 }): Promise<ApiKeyPublic & { secret: string }> {
   const label = String(input.label || '').trim().slice(0, 120)
-  const permission = normalizePermission(input.permission)
-  const secret = generateApiSecret()
-  const secretHash = await bcrypt.hash(secret, 10)
+  const permission = parsePermission(input.permission)
+  if (!permission) {
+    throw createError({ statusCode: 400, statusMessage: 'permission must be read, read_write or deploy' })
+  }
+  const siteDomain = input.siteDomain.trim().toLowerCase()
+  if (!siteDomain) throw createError({ statusCode: 400, statusMessage: 'Site is required' })
+  const secret = randomBytes(32).toString('base64url')
   const ts = nowIso()
   const record: ApiKeyRecord = {
     id: randomBytes(16).toString('hex'),
-    key: generateApiKey(),
-    secretHash,
+    key: `dpk_${randomBytes(24).toString('base64url')}`,
+    secretHash: await bcrypt.hash(secret, 10),
     label: label || 'Untitled',
     permission,
+    siteDomain,
     createdAt: ts,
-    updatedAt: ts,
+    updatedAt: ts
   }
-
   const file = await readApiKeysFile()
   file.keys.push(record)
   await writeApiKeysFile(file)
-
   return { ...toPublic(record), secret }
 }
 
-export async function updateApiKeyLabel(
-  id: string,
-  labelRaw: string,
-): Promise<ApiKeyPublic> {
+export async function updateApiKeyLabel(id: string, labelRaw: string): Promise<ApiKeyPublic> {
   const file = await readApiKeysFile()
   const idx = file.keys.findIndex((k) => k.id === id)
-  if (idx < 0) {
-    throw createError({ statusCode: 404, statusMessage: 'API key not found' })
-  }
+  if (idx < 0) throw createError({ statusCode: 404, statusMessage: 'API key not found' })
   const label = String(labelRaw || '').trim().slice(0, 120)
-  if (!label) {
-    throw createError({ statusCode: 400, statusMessage: 'Label is required' })
-  }
-  const current = file.keys[idx]!
-  file.keys[idx] = {
-    ...current,
-    label,
-    updatedAt: nowIso(),
-  }
+  if (!label) throw createError({ statusCode: 400, statusMessage: 'Label is required' })
+  file.keys[idx] = { ...file.keys[idx]!, label, updatedAt: nowIso() }
   await writeApiKeysFile(file)
   return toPublic(file.keys[idx]!)
 }
@@ -152,9 +151,7 @@ export async function updateApiKeyLabel(
 export async function deleteApiKey(id: string): Promise<void> {
   const file = await readApiKeysFile()
   const next = file.keys.filter((k) => k.id !== id)
-  if (next.length === file.keys.length) {
-    throw createError({ statusCode: 404, statusMessage: 'API key not found' })
-  }
+  if (next.length === file.keys.length) throw createError({ statusCode: 404, statusMessage: 'API key not found' })
   await writeApiKeysFile({ keys: next })
 }
 
@@ -165,18 +162,12 @@ function safeEqualString(a: string, b: string): boolean {
   return timingSafeEqual(left, right)
 }
 
-export async function verifyApiCredentials(
-  apiKey: string,
-  apiSecret: string,
-): Promise<ApiKeyRecord | null> {
+export async function verifyApiCredentials(apiKey: string, apiSecret: string): Promise<ApiKeyRecord | null> {
   const key = String(apiKey || '').trim()
   const secret = String(apiSecret || '').trim()
   if (!key || !secret) return null
-
   const file = await readApiKeysFile()
   const record = file.keys.find((k) => safeEqualString(k.key, key))
   if (!record) return null
-
-  const ok = await bcrypt.compare(secret, record.secretHash)
-  return ok ? record : null
+  return (await bcrypt.compare(secret, record.secretHash)) ? record : null
 }

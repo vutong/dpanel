@@ -17,9 +17,6 @@ PANEL_DOMAIN="${PANEL_DOMAIN:-panel.local}"
 log "Purging expired soft-deleted sites..."
 bash "${STACK_ROOT}/infra/scripts/site-purge-expired.sh" || true
 
-log "Migrating compose nuxt-* → node-* (if any)..."
-bash "${STACK_ROOT}/infra/scripts/migrate-nuxt-to-node.sh" || true
-
 PMA_ABSOLUTE_URI="http://${PANEL_DOMAIN}/mariadb/"
 if grep -q '^PMA_ABSOLUTE_URI=' "${STACK_ROOT}/.env" 2>/dev/null; then
   sed -i "s|^PMA_ABSOLUTE_URI=.*|PMA_ABSOLUTE_URI=${PMA_ABSOLUTE_URI}|" "${STACK_ROOT}/.env"
@@ -33,16 +30,10 @@ touch "${STACK_ROOT}/logs/nginx/access.log" "${STACK_ROOT}/logs/nginx/error.log"
 log "Removing orphan site artifacts (not in sites.json)..."
 prune_orphan_site_artifacts
 
-log "Syncing site configs from sites.json..."
+log "Writing site vhosts from runtime state..."
 sync_site_configs
 
-log "Migrating legacy Node nginx vhosts (static upstream → resolver)..."
-fix_legacy_nginx_vhosts
-if quarantine_legacy_static_node_vhosts; then
-  log "Quarantined remaining legacy vhosts under conf.d/disabled/"
-fi
-
-log "Starting site containers (compose.d)..."
+log "Starting stack, keeping offline sites offline, re-connecting site networks..."
 stack_compose_up_sites
 
 cat > "${STACK_ROOT}/infra/nginx/conf.d/00-default-404.conf" <<'EOF'
@@ -192,7 +183,6 @@ if ! _nginx_running; then
     [[ "$base" == "00-default-404.conf" || "$base" == "10-panel.conf" ]] && continue
     mv -f "$f" "${STACK_ROOT}/infra/nginx/conf.d/disabled/" 2>/dev/null || true
   done
-  fix_legacy_nginx_vhosts
   stack_compose up -d nginx 2>&1 || true
   sleep 3
 fi
@@ -202,6 +192,9 @@ if ! _nginx_running; then
   stack_compose logs nginx --tail 30 2>&1 || true
   die "nginx failed to start — run: dpanel site-remove <domain> or remove conf.d/*.conf (keep 00-default-404.conf and 10-panel.conf)"
 fi
+
+# nginx may have been recreated above — join site networks again before reload.
+bash "${STACK_ROOT}/infra/scripts/site-network-ensure.sh" || log "Warning: site-network-ensure reported a problem"
 
 if [[ "$MODE" != "panel-only" ]]; then
   nginx_reload_stack 2>/dev/null \

@@ -61,7 +61,6 @@ PY
 
 [[ "${RUNTIME}" != "PENDING" ]] || die "Site is pending delete — cannot suspend"
 
-SLUG="$(site_slug "${DOMAIN}")"
 log "Suspending website: ${DOMAIN} (runtime=${RUNTIME})"
 
 mkdir -p "${STACK_ROOT}/infra/nginx/conf.d/disabled"
@@ -71,10 +70,7 @@ if [[ -f "${active_conf}" ]]; then
   log "Quarantined nginx vhost for ${DOMAIN}"
 fi
 
-if [[ "${RUNTIME}" == "node" ]] || [[ -f "${STACK_ROOT}/compose.d/node-${SLUG}.yml" ]]; then
-  docker_stop_container_by_name "$(_node_container_name "${SLUG}")"
-  log "Stopped Node container for ${DOMAIN}"
-fi
+site_runtime_stop "${DOMAIN}"
 
 nginx_reload_stack 2>/dev/null || true
 

@@ -1,6 +1,7 @@
 import { requireAuth } from '../../utils/auth-guard'
 import { readSitesJson } from '../../utils/cache-store'
-import { withPendingMeta, type SiteRecord } from '../../utils/sites'
+import { siteRuntimeProblem, withPendingMeta, type SiteRecord } from '../../utils/sites'
+import { stateExists } from '../../utils/runtime/state'
 
 /** Live sites registry — no cache (business page). */
 export default defineEventHandler(async (event) => {
@@ -11,6 +12,13 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, statusMessage: 'sites.json not found or invalid' })
   }
 
-  const sites = (Array.isArray(raw) ? raw : []).map((s) => withPendingMeta(s))
+  const sites = (Array.isArray(raw) ? raw : []).map((s) => {
+    const problem =
+      siteRuntimeProblem(s) ??
+      (s.domain && !stateExists(s.domain)
+        ? 'Created by an older dpanel version — delete this site and create it again'
+        : null)
+    return { ...withPendingMeta(s), runtimeProblem: problem }
+  })
   return { sites }
 })

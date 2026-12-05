@@ -4,7 +4,7 @@
 
 | Lớp | Gồm | Ghi chú |
 |---|---|---|
-| **Site** | Domain, wildcard, `extraDomains`, resources, env, suspend, soft delete, logs, file manager, ClamAV, database MariaDB gắn với site | Đã có, giữ nguyên. Chỉ bỏ các chỗ đang giới hạn "chỉ cho Node" (`assertNodeSite`) ở những tính năng cần chung cho mọi runtime |
+| **Site** | Domain, wildcard, `extraDomains`, resources, env, suspend, soft delete, logs, file manager, ClamAV, database MariaDB gắn với site | Đã có, giữ nguyên. Đã bỏ các chỗ giới hạn "chỉ cho Node" (`assertNodeSite`), thay bằng `assertSiteHasHttpService` / `assertSiteHasContainers` |
 | **Runtime** | Cách biến code thành thứ chạy được: build gì, chạy service nào, cổng nào, health check ra sao | Mở rộng từ `node` và `php` thành nhiều loại |
 
 Phần Site chỉ cần biết hai điều của mỗi site:
@@ -18,8 +18,8 @@ Mọi runtime đều trả lời được hai điều này, nên nginx, routing,
 
 | Runtime | Dùng cho | Build | Chạy | Giai đoạn |
 |---|---|---|---|---|
-| `node` | Nuxt, Nitro | Hiện tại: `npm install` + `npm run build` trong container đang chạy. Từ giai đoạn 6: build image từ Dockerfile preset | `node .output/server/index.mjs`, cổng 3000 | Đã có, làm lại ở giai đoạn 6 |
-| `php` | Laravel, WordPress | Không | Hiện tại: php-fpm dùng chung. Từ giai đoạn 6: mỗi site một container php-fpm, bind mount `apps/<domain>`. Root `apps/<domain>/public` | Đã có, làm lại ở giai đoạn 6 |
+| `node` | Nuxt, Nitro | Build image từ Dockerfile preset `infra/docker/presets/node` (Node 22, `npm ci`, `npm run build`, chạy user `node`) | `node .output/server/index.mjs`, cổng 3000, nhóm biến `app` | 6 (làm lại) |
+| `php` | Laravel, WordPress | Image preset `infra/docker/presets/php` (build một lần, dùng chung image) | Mỗi site một container php-fpm `dpsite-<slug>-php`, bind mount `apps/<domain>`, root `apps/<domain>/public`. Deploy tạo lại container (gián đoạn ngắn, không blue/green) | 6 (làm lại) |
 | `docker` | Một service bất kỳ: Go, Python, Rust, Java, Next.js... | `docker build` từ Dockerfile trong repo | Container từ image vừa build | 1 |
 | `compose` | Nhiều service: api, web, worker | Build từng service | Một service công khai, các service còn lại chỉ dùng nội bộ | 2 |
 | `image` | Image đã build sẵn (GHCR, Docker Hub) | Không build trên VPS | Pull rồi chạy | 4 |
@@ -77,10 +77,10 @@ Trạng thái deploy của site dùng runtime mới (`docker`, `compose`, `image
 
 ### 3.3. Nhóm biến môi trường
 
-- Lưu ở `data/panel/site-env/<slug>/<group>.env`: ngoài thư mục code, git pull không đụng tới, nginx không phục vụ được.
-- Giai đoạn 3 mã hóa thành `<group>.env.enc`. Chi tiết ở [isolation.md](./isolation.md).
-- Site `node` và `php` cũ vẫn dùng `apps/<domain>/.env` cho tới giai đoạn 6.
-- Từ giai đoạn 6:
+- Lưu ở `data/panel/site-env/<slug>/<group>.env.enc`: ngoài thư mục code, git pull không đụng tới, nginx không phục vụ được.
+- Luôn mã hóa thành `<group>.env.enc`. Chi tiết ở [isolation.md](./isolation.md).
+- `apps/<domain>/.env` kiểu cũ của Node không còn được đọc.
+- Theo runtime:
   - Node dùng nhóm `app`.
   - PHP vẫn đọc file cấu hình của chính app (`.env` của Laravel, `wp-config.php`) trong `apps/<domain>/`, vì đó là cách framework PHP hoạt động.
 

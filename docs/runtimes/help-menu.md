@@ -160,61 +160,33 @@ Một bảng quyết định, đọc từ trên xuống và dừng ở dòng đ�
 Dưới bảng là ba dòng **Quick start**:
 1. Create website → enter domain → pick runtime.
 2. Connect GitHub repo (optional for PHP).
-3. Deploy (Node: Rebuild), then open the domain.
+3. Click Deploy, then open the domain.
 
 Chỉ hiện các dòng có runtime `available`. Dòng chưa có thì ẩn, không ghi "coming soon".
 
-### 6.2. Node (có ngay, giai đoạn 0)
+### 6.2. Node (giai đoạn 0, làm lại ở giai đoạn 6)
 
-- **Summary:** Runs a Nuxt / Nitro server in a shared Node 22 container.
-- **Use for:** Nuxt 3/4 apps; any app whose build outputs `.output/server/index.mjs`.
-- **Not for:**
-  - Next.js, Express without Nitro → use **Docker**. Trước khi runtime Docker `available`, dòng này ghi "not supported yet".
-  - Several services → use **Compose**.
-- **Your repo needs:**
-  - `package.json` at the repo root;
-  - a `build` script;
-  - the build creates `.output/server/index.mjs`.
-- **Setup:**
-  1. Create website → Runtime **Node** → paste the GitHub URL (private repo: add a token).
-  2. Open the site → **Env** → add your variables.
-  3. Click **Rebuild**.
-- **Port:** dpanel sets `HOST=0.0.0.0` and `PORT=3000`. Do not hard-code another port.
-- **Env:** Website → **Env** (`apps/<domain>/.env`). After changing env, click **Restart** (no rebuild needed unless the value is used at build time).
-- **Deploy:** **Pull latest commit**, then **Rebuild**. The site returns 502 while it builds.
-- **Troubleshooting:**
+Nội dung chính thức nằm ở `panel/utils/help/content.en.ts` và `content.vi.ts` (mục `runtimes.node`). Tóm tắt:
 
-| Problem | Fix |
-|---|---|
-| 502 right after create | Build not done yet. Open the Rebuild log and wait. |
-| "missing .output/server/index.mjs" | The build is not Nuxt/Nitro, or `build` script is wrong. Use **Docker** for other frameworks. |
-| App starts but 502 | App listens on `127.0.0.1` or another port. Use `HOST` / `PORT` from env. |
-| `npm install` fails | Commit `package-lock.json`; check Node 22 compatibility. |
+- **Summary:** Builds your Nuxt / Nitro app into its own container with the dpanel Node 22 preset.
+- **Your repo needs:** `package.json` at the root, a `build` script, the build creates `.output/server/index.mjs`, `package-lock.json` committed.
+- **Setup:** Create website → Runtime **Node** → GitHub URL → site page → **Env groups** → group `app` → **Deploy**.
+- **Port:** dpanel sets `HOST=0.0.0.0` and `PORT=3000`.
+- **Env:** **Env groups** → `app`, tick **Apply now** to re-create the running release (no rebuild).
+- **Deploy:** build a new image, health check, switch traffic; the site stays online; **Releases** → **Rollback**.
+- **Troubleshooting:** health check failed (listen on 0.0.0.0:3000), missing `.output/server/index.mjs`, `npm ci` fails, out of memory, variable empty at build time.
 
-### 6.3. PHP (có ngay, giai đoạn 0)
+### 6.3. PHP (giai đoạn 0, làm lại ở giai đoạn 6)
 
-- **Summary:** Serves PHP files with the shared PHP-FPM container.
-- **Use for:** Laravel, WordPress, plain PHP.
-- **Not for:** apps that need a long-running PHP process (Swoole, RoadRunner) → use **Docker**.
-- **Your repo needs:**
-  - a `public/` folder with `index.php` (the web root);
-  - WordPress: put WordPress inside `public/`.
-- **Setup:**
-  1. Create website → Runtime **PHP** → optional GitHub URL.
-  2. Upload files with **Files**, or pull from GitHub.
-  3. Create a database (MariaDB → Create database) and link it to this website.
-- **Port:** none, nginx talks to PHP-FPM.
-- **Env:** your app's own config file (`.env` for Laravel, `wp-config.php` for WordPress) inside the site folder.
-- **Deploy:** **Pull latest from GitHub**. No build step: dpanel does not run `composer install` or `npm run build` for PHP sites.
-- **Troubleshooting:**
+Nội dung chính thức ở mục `runtimes.php` của hai file nội dung. Tóm tắt:
 
-| Problem | Fix |
-|---|---|
-| 404 on every page | Files are not inside `public/`. |
-| 403 / cannot write uploads | Use **Fix permissions** on the site page. |
-| Database connection refused | Host is `mariadb`, port `3306`; use the user created for this site. |
-
-Trước khi chốt nội dung PHP, agent kiểm tra lại các nhận định ở trên với code. Ví dụ: có thật là dpanel không chạy `composer install` không; tên nút **Fix permissions** đúng chưa; host database đúng chưa. Câu nào sai thì sửa theo code.
+- **Summary:** Serves PHP files with a PHP-FPM 8.3 container dedicated to this site.
+- **Your repo needs:** a `public/` folder with `index.php`; WordPress inside `public/`; `vendor/` committed or uploaded.
+- **Setup:** Create website → Runtime **PHP** → optional GitHub URL → upload with **File manager** or **Deploy** → database: **Integrations** → **Database access** → On, then MariaDB → Create database.
+- **Port:** none, nginx talks to the site PHP-FPM container.
+- **Env:** the app's own config file (`.env` of Laravel, `wp-config.php`).
+- **Deploy:** pulls the latest commit and re-creates the PHP container (short interruption). No build step.
+- **Troubleshooting:** 404 (files not in `public/`), 403 (**Fix permissions**), DB refused (**Database access**), 502 (Deploy again), Composer class not found.
 
 ### 6.4. Docker (giai đoạn 1)
 

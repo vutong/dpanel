@@ -1,5 +1,6 @@
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -85,13 +86,44 @@ function siteLogBasename(domain: string, op: string): string {
   return `site-${op}-${slug}.log`
 }
 
-export type SiteOpKind = 'update' | 'rebuild' | 'fix-permissions' | 'create'
+export type SiteOpKind = 'deploy' | 'rollback' | 'fix-permissions' | 'create'
+
+export const SITE_OP_KINDS: readonly SiteOpKind[] = ['deploy', 'rollback', 'fix-permissions', 'create']
+
+export function isSiteOpKind(v: unknown): v is SiteOpKind {
+  return typeof v === 'string' && (SITE_OP_KINDS as readonly string[]).includes(v)
+}
+
+/** Script names whose running process means "this site has an op in flight". */
+const SITE_OP_SCRIPTS = 'site-(deploy|rollback|git-sync|fix-permissions|create)\\.sh'
+
+/** Domains whose deploy pipeline runs in this panel process (before/around the shell script). */
+const inProcessOps = new Set<string>()
+
+export function markInProcessOp(domain: string, active: boolean): void {
+  if (active) inProcessOps.add(domain)
+  else inProcessOps.delete(domain)
+}
+
+export function hasInProcessOp(domain: string): boolean {
+  return inProcessOps.has(domain)
+}
 
 /** Log sources for the site log viewer (Eye). */
 export type SiteLogKind = SiteOpKind | 'container'
 
+/** apps/<domain>/ — site code (git checkout or uploaded files). */
+export function siteAppDir(domain: string): string {
+  return join(stackRoot(), 'apps', domain)
+}
+
 export function domainSlug(domain: string): string {
   return domain.replace(/\./g, '-').replace(/[^a-zA-Z0-9-]/g, '')
+}
+
+/** Cron output of a site, written by infra/scripts/scheduler.py (rotated at 5 MB). */
+export function siteCronLogPath(domain: string): string {
+  return join(stackRoot(), 'logs', 'sites', domainSlug(domain), 'cron.log')
 }
 
 export function siteOpLogPath(domain: string, op: Exclude<SiteLogKind, 'container'>): string {
@@ -111,19 +143,17 @@ export type SystemUpdateStatus = {
 }
 
 /**
- * Clear any prior run (force-kill + lock + log) before starting update/rebuild.
- * Always restarts from scratch — never attaches to a stuck job.
+ * Start a fix-permissions / create op: force-kill a prior run of the same script, drop the
+ * site-ops lock, reset the log. Deploy / rollback use beginRuntimeOp (they never kill).
  */
 export function beginSiteOp(domain: string, op: SiteOpKind, message: string): void {
   const safeDomain = domain.replace(/[^a-zA-Z0-9.-]/g, '')
-  // Kill in-flight pull/rebuild for this site (and shared site-ops lock holders).
+  // Kill an in-flight fix-permissions / create for this site.
   spawnSync(
     'bash',
     [
       '-lc',
       [
-        `pkill -9 -f 'site-update\\.sh ${safeDomain}' 2>/dev/null || true`,
-        `pkill -9 -f 'site-rebuild\\.sh ${safeDomain}' 2>/dev/null || true`,
         `pkill -9 -f 'site-fix-permissions\\.sh ${safeDomain}' 2>/dev/null || true`,
         `pkill -9 -f 'site-create\\.sh ${safeDomain}' 2>/dev/null || true`,
         'sleep 0.2'
@@ -278,29 +308,29 @@ export function siteOpsLockPath(): string {
   return join(stackRoot(), 'data', 'panel', '.site-ops.lock')
 }
 
-/** True if update/rebuild for this domain looks alive. */
+/** True if a deploy / rollback / create / fix-permissions for this domain looks alive. */
 export async function isSiteOpProcessAlive(domain: string, op?: SiteOpKind): Promise<boolean> {
   const safeDomain = domain.replace(/[^a-zA-Z0-9.-]/g, '')
   if (!safeDomain) return false
+  if (inProcessOps.has(safeDomain)) return true
   const script =
-    op === 'update'
-      ? `site-update\\.sh ${safeDomain}`
-      : op === 'rebuild'
-        ? `site-rebuild\\.sh ${safeDomain}`
-        : op === 'fix-permissions'
-          ? `site-fix-permissions\\.sh ${safeDomain}`
-          : op === 'create'
-            ? `site-create\\.sh ${safeDomain}`
-            : `site-(update|rebuild|fix-permissions|create)\\.sh ${safeDomain}`
+    op === 'fix-permissions'
+      ? `site-fix-permissions\\.sh ${safeDomain}`
+      : op === 'create'
+        ? `site-create\\.sh ${safeDomain}`
+        : op === 'deploy' || op === 'rollback'
+          ? `site-(deploy|rollback|git-sync)\\.sh ${safeDomain}`
+          : `${SITE_OP_SCRIPTS} ${safeDomain}`
   return cachedProcessAlive(`site-op:${safeDomain}:${op || 'any'}`, () =>
-    bashAliveCheck(`pgrep -af '${script}' >/dev/null 2>&1`)
+    bashAliveCheck(`pgrep -af '${script}( |$)' >/dev/null 2>&1`)
   )
 }
 
-/** True if any site-update / site-rebuild script is running (any domain). */
+/** True if any site op script is running (any domain). */
 export async function isAnySiteOpProcessAlive(): Promise<boolean> {
+  if (inProcessOps.size > 0) return true
   return cachedProcessAlive('site-op:any', () =>
-    bashAliveCheck("pgrep -af 'site-(update|rebuild|fix-permissions|create)\\.sh ' >/dev/null 2>&1")
+    bashAliveCheck(`pgrep -af '${SITE_OP_SCRIPTS} ' >/dev/null 2>&1`)
   )
 }
 
@@ -315,8 +345,8 @@ export type ClearStuckJobsResult = {
 }
 
 /**
- * Kill hung Update Dpanel / Update website / Rebuild jobs, drop locks,
- * mark running statuses as error, and truncate related logs.
+ * Kill hung Update Dpanel / deploy / rollback / fix-permissions jobs, drop locks (the global build
+ * lock frees itself once its owner PID is gone), mark running statuses as error, truncate logs.
  */
 export function clearStuckJobs(): ClearStuckJobsResult {
   spawnSync(
@@ -324,8 +354,9 @@ export function clearStuckJobs(): ClearStuckJobsResult {
     [
       '-lc',
       [
-        "pkill -9 -f 'site-rebuild\\.sh' 2>/dev/null || true",
-        "pkill -9 -f 'site-update\\.sh' 2>/dev/null || true",
+        "pkill -9 -f 'site-deploy\\.sh' 2>/dev/null || true",
+        "pkill -9 -f 'site-rollback\\.sh' 2>/dev/null || true",
+        "pkill -9 -f 'site-git-sync\\.sh' 2>/dev/null || true",
         "pkill -9 -f 'site-fix-permissions\\.sh' 2>/dev/null || true",
         "pkill -9 -f 'site-create\\.sh' 2>/dev/null || true",
         "pkill -9 -f 'infra/scripts/panel-update\\.sh' 2>/dev/null || true",
@@ -341,6 +372,7 @@ export function clearStuckJobs(): ClearStuckJobsResult {
     { timeout: 20_000, encoding: 'utf8' }
   )
 
+  inProcessOps.clear()
   let clearedUpdateLock = false
   let clearedSiteOpsLock = false
   try {
@@ -385,13 +417,7 @@ export function clearStuckJobs(): ClearStuckJobsResult {
           }
           if (data.status !== 'running') continue
           const domain = (data.domain || name.replace(/\.json$/, '')).trim().toLowerCase()
-          const op: SiteOpKind =
-            data.op === 'update' ||
-            data.op === 'rebuild' ||
-            data.op === 'fix-permissions' ||
-            data.op === 'create'
-              ? data.op
-              : 'rebuild'
+          const op: SiteOpKind = isSiteOpKind(data.op) ? data.op : 'deploy'
           writeSiteOpStatus(domain, op, 'error', 'Cleared stuck job (Clean Job)')
           clearedSiteOps += 1
         } catch {
@@ -420,8 +446,8 @@ export function clearStuckJobs(): ClearStuckJobsResult {
     if (existsSync(nodeLogs)) {
       for (const name of readdirSync(nodeLogs)) {
         if (
-          name.startsWith('site-update-') ||
-          name.startsWith('site-rebuild-') ||
+          name.startsWith('site-deploy-') ||
+          name.startsWith('site-rollback-') ||
           name.startsWith('site-fix-permissions-') ||
           name.startsWith('site-create-')
         ) {
@@ -434,6 +460,14 @@ export function clearStuckJobs(): ClearStuckJobsResult {
   }
 
   void setCacheOpRunning(false)
+  inProcessOps.clear()
+  for (const lock of ['.site-build.lock']) {
+    try {
+      rmSync(join(stackRoot(), 'data', 'panel', lock), { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+  }
 
   return {
     ok: true,
@@ -524,4 +558,50 @@ export async function updateAuthPassword(passwordHash: string): Promise<void> {
   } catch {
     /* ignore when path is not writable (local dev) */
   }
+}
+
+/**
+ * Start a runtime op (deploy / rollback) without killing anything: the caller already checked
+ * that no op is running for this site (deploy.md §1 — one op per site, extra requests queue).
+ */
+export function beginRuntimeOp(domain: string, op: 'deploy' | 'rollback', message: string): string {
+  const logPath = siteOpLogPath(domain, op)
+  mkdirSync(dirname(logPath), { recursive: true })
+  writeFileSync(logPath, '', 'utf8')
+  writeSiteOpStatus(domain, op, 'running', message)
+  void setCacheOpRunning(true)
+  return logPath
+}
+
+/** Append one line to a site op log ("[dpanel] <time> msg"). Never pass secrets here. */
+export function appendSiteOpLog(domain: string, op: Exclude<SiteLogKind, 'container'>, line: string): void {
+  const logPath = siteOpLogPath(domain, op)
+  mkdirSync(dirname(logPath), { recursive: true })
+  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19)
+  appendFileSync(logPath, `[dpanel] ${stamp} ${line}\n`, 'utf8')
+}
+
+/**
+ * Run a script detached (survives panel restart) with output appended to a log file,
+ * and resolve with its exit code while this process lives.
+ */
+export function runScriptToLog(
+  script: string,
+  args: string[],
+  logPath: string,
+  extraEnv: Record<string, string> = {}
+): Promise<number> {
+  mkdirSync(dirname(logPath), { recursive: true })
+  const fd = openSync(logPath, 'a')
+  return new Promise((resolve) => {
+    const child = spawn('bash', [scriptPath(script), ...args], {
+      cwd: stackRoot(),
+      env: { ...process.env, STACK_ROOT: stackRoot(), ...extraEnv },
+      detached: true,
+      stdio: ['ignore', fd, fd]
+    })
+    child.on('error', () => resolve(127))
+    child.on('exit', (code) => resolve(code ?? 1))
+    child.unref()
+  })
 }

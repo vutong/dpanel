@@ -1,10 +1,10 @@
 const CREATE_OP_SESSION_KEY = 'dpanel:create-op'
 
+/** First deploy started from the Create page — survives F5 so the log stream can resume. */
 export type CreateOpSession = {
   domain: string
-  op: 'create' | 'rebuild'
+  op: 'deploy'
   runtime: string
-  buildApp: boolean
 }
 
 export function useCreateOpSession() {
@@ -27,13 +27,7 @@ export function useCreateOpSession() {
         .trim()
         .toLowerCase()
       if (!domain) return null
-      const op = parsed.op === 'rebuild' ? 'rebuild' : 'create'
-      return {
-        domain,
-        op,
-        runtime: String(parsed.runtime || ''),
-        buildApp: parsed.buildApp === true
-      }
+      return { domain, op: 'deploy', runtime: String(parsed.runtime || '') }
     } catch {
       return null
     }
@@ -48,11 +42,5 @@ export function useCreateOpSession() {
     }
   }
 
-  function updateOp(op: 'create' | 'rebuild') {
-    const current = load()
-    if (!current) return
-    save({ ...current, op })
-  }
-
-  return { save, load, clear, updateOp }
+  return { save, load, clear }
 }

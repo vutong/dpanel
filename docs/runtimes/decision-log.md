@@ -28,7 +28,53 @@ Việc nhỏ hiển nhiên (đặt tên, chia file) không ghi ở đây.
 
 ## Câu hỏi chờ
 
-Chưa có.
+### Q1: giai đoạn 6, giữ `infra/docker/node`
+- Tình huống: kế hoạch giai đoạn 6 xóa code Node cũ. Nhưng `infra/docker/node` (Dockerfile, `runtime/entrypoint.sh`, `runtime/node-env-bridge.sh`) cũng là image của **panel** (`compose.yml` service `dpanel` build từ đó, nạp `.env` qua bridge).
+- Các hướng: (a) giữ nguyên thư mục, chỉ bỏ phần dành cho site; (b) chuyển sang `infra/docker/panel` và sửa `compose.yml`, `install.sh`, `update.sh`.
+- Đề xuất: (a), vì đổi đường dẫn image panel làm `dpanel update` trên VPS cũ phức tạp hơn mà không lợi gì.
+- Phần việc bị gác: không (đã làm theo đề xuất, chờ xác nhận).
+- Trả lời:
+- Đã làm theo:
+
+### Q2: giai đoạn 6, lần cập nhật đầu tiên chạy `update.sh` cũ
+- Tình huống: `dpanel update` chạy bản `update.sh` đang có trên VPS ở pha 1 (rsync code mới), rồi mới re-exec bản mới. Bản cũ không biết kiểm tra site cũ hay xóa file thừa.
+- Các hướng: (a) bản mới kiểm tra site cũ ở cả hai pha, pha 2 xóa file thừa (script cũ, `infra/docker/php`), tài liệu yêu cầu xóa site cũ trước khi cập nhật; (b) phát hành một bản trung gian chỉ cập nhật `update.sh`.
+- Đề xuất: (a), đơn giản và đủ an toàn vì site cũ được phát hiện trước khi đụng tới container.
+- Phần việc bị gác: không (đã làm (a)).
+- Trả lời:
+- Đã làm theo:
+
+### Q3: giai đoạn 4, `dpanel.yml` của runtime `image` lấy ở đâu
+- Tình huống: runtime `image` không build từ repo, nhưng vẫn cần manifest (service, cổng, health, env).
+- Các hướng: (a) có `githubUrl` thì lấy `dpanel.yml` trong repo (chỉ sync file, không build); không có thì đọc `apps/<domain>/dpanel.yml` (upload bằng File manager); (b) bắt buộc có repo.
+- Đề xuất: (a), để CI không bắt buộc phải cho VPS đọc repo.
+- Phần việc bị gác: không (đã làm (a)).
+- Trả lời:
+- Đã làm theo:
+
+### Q4: giai đoạn 3, ma trận quyền API key
+- Tình huống: tài liệu có ba quyền `read`, `read_write`, `deploy` nhưng không nói `deploy` có bao gồm `read` hay không.
+- Các hướng: (a) `read_write` ⊇ `read`; `deploy` tách riêng, chỉ mở `POST /api/sites/:domain/deploy`; (b) `deploy` ⊇ `read_write`.
+- Đề xuất: (a), vì key deploy nằm trong secret của CI, nên quyền càng hẹp càng tốt.
+- Phần việc bị gác: không (đã làm (a)).
+- Trả lời:
+- Đã làm theo:
+
+### Q5: rà soát, tên class `badge-node`
+- Tình huống: rà soát cuối (implementation-plan §5) grep `badge-node` như dấu vết code cũ. Nhưng `badge-node` giờ là class badge của runtime `node` trong `utils/runtimes.ts` và `main.css` (cùng họ với `badge-docker`, `badge-static`…).
+- Các hướng: (a) giữ tên; (b) đổi thành `badge-rt-node`… cho mọi runtime.
+- Đề xuất: (a), tên đúng nghĩa và không phải code cũ.
+- Phần việc bị gác: không.
+- Trả lời:
+- Đã làm theo:
+
+### Q6: giai đoạn 6, file upload của site Node
+- Tình huống: preset Node chạy user `node` (không phải root) và không có volume. File app ghi vào `public/` hay thư mục khác trong container mất sau mỗi deploy (container mới từ image mới). Trước đây site Node chạy thẳng trong `apps/<domain>/` nên file còn lại.
+- Các hướng: (a) giữ như hiện tại, Help ghi rõ: cần lưu file thì dùng runtime `docker`/`compose` với `volumes`; (b) preset Node tự thêm một volume cố định (ví dụ `/app/storage`) cho mọi site Node; (c) cho phép khai báo volume trong cài đặt site Node trên panel.
+- Đề xuất: (a) trước, (b) nếu có app Node đang lưu upload trên đĩa.
+- Phần việc bị gác: không (đã làm (a)).
+- Trả lời:
+- Đã làm theo:
 
 ## Đã trả lời
 

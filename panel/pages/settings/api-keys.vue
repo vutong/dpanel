@@ -6,9 +6,9 @@
     </div>
 
     <p class="page-desc">
-      Machine credentials for apps (domain check, nginx routing). Secrets are shown only once when created.
-      Paste <code>DPANEL_API_KEY</code> and <code>DPANEL_API_SECRET</code> into each Node site
-      <code>.env</code>.
+      Machine credentials. Every key belongs to one website and only works for that site. Secrets are shown only
+      once. Apps: put the env lines into an env group of the site (site page → Environment). CI: use a
+      <strong>Deploy</strong> key. <NuxtLink to="/help/deploy#site-keys">Help</NuxtLink>
     </p>
 
     <div v-if="listLoading" class="card table-wrap" aria-busy="true">
@@ -18,6 +18,7 @@
             <th>API Key</th>
             <th>API Secret</th>
             <th>API Label</th>
+            <th>Site</th>
             <th>Permission</th>
             <th class="col-actions">Action</th>
           </tr>
@@ -27,6 +28,7 @@
             <td><span class="skeleton skeleton-line" style="width: 65%" /></td>
             <td><span class="skeleton skeleton-text" style="width: 5rem" /></td>
             <td><span class="skeleton skeleton-line" style="width: 40%" /></td>
+            <td><span class="skeleton skeleton-line" style="width: 50%" /></td>
             <td><span class="skeleton skeleton-text" style="width: 4.5rem" /></td>
             <td class="col-actions">
               <span class="skeleton skeleton-text" style="width: 2.5rem; margin-left: auto" />
@@ -36,7 +38,7 @@
       </table>
     </div>
     <div v-else-if="!keys.length" class="card muted">
-      No API keys yet. Create one before apps can sync custom domains or check host availability.
+      No API keys yet. Create one for an app that syncs custom domains, or for CI deploys.
     </div>
     <div v-else class="card table-wrap">
       <table class="table">
@@ -45,6 +47,7 @@
             <th>API Key</th>
             <th>API Secret</th>
             <th>API Label</th>
+            <th>Site</th>
             <th>Permission</th>
             <th class="col-actions">Action</th>
           </tr>
@@ -79,8 +82,9 @@
               </div>
               <span v-else>{{ row.label }}</span>
             </td>
+            <td><code>{{ row.siteDomain }}</code></td>
             <td>
-              <span class="badge" :class="row.permission === 'read_write' ? 'badge-write' : 'badge-read'">
+              <span class="badge" :class="row.permission === 'read' ? 'badge-read' : 'badge-write'">
                 {{ permissionLabel(row.permission) }}
               </span>
             </td>
@@ -130,6 +134,13 @@
             <input id="api-label" v-model="createForm.label" class="input" maxlength="120" placeholder="Dutabi production" />
           </div>
           <div class="field">
+            <label class="label" for="api-site">Website</label>
+            <select id="api-site" v-model="createForm.siteDomain" class="select" required>
+              <option disabled value="">Select website</option>
+              <option v-for="s in siteOptions" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </div>
+          <div class="field">
             <span class="label">Permission</span>
             <label class="radio-row">
               <input v-model="createForm.permission" type="radio" value="read_write" />
@@ -138,6 +149,10 @@
             <label class="radio-row">
               <input v-model="createForm.permission" type="radio" value="read" />
               Read Only — check hosts only
+            </label>
+            <label class="radio-row">
+              <input v-model="createForm.permission" type="radio" value="deploy" />
+              Deploy — CI starts a deploy of this site (POST /api/sites/&lt;domain&gt;/deploy)
             </label>
           </div>
           <p v-if="createError" class="alert alert-error">{{ createError }}</p>
@@ -168,7 +183,7 @@
             </div>
           </div>
           <div class="field">
-            <label class="label">.env snippet</label>
+            <label class="label">{{ createdPayload.permission === 'deploy' ? 'CI secrets' : 'Env group lines' }}</label>
             <div class="copy-row">
               <pre class="env-snippet">{{ envSnippet }}</pre>
               <button type="button" class="btn btn-ghost" @click="copyText(envSnippet)">Copy</button>
@@ -184,13 +199,14 @@
 </template>
 
 <script setup lang="ts">
-type ApiKeyPermission = 'read' | 'read_write'
+type ApiKeyPermission = 'read' | 'read_write' | 'deploy'
 
 type ApiKeyRow = {
   id: string
   key: string
   label: string
   permission: ApiKeyPermission
+  siteDomain: string
   createdAt: string
   updatedAt: string
 }
@@ -200,6 +216,10 @@ type CreatedPayload = ApiKeyRow & { secret: string }
 const { data, pending, refresh } = useFetch<{ keys: ApiKeyRow[] }>('/api/api-keys')
 const keys = computed(() => data.value?.keys ?? [])
 const listLoading = computed(() => pending.value)
+const { data: sitesData } = useFetch<{ sites: { domain: string; pendingDeleteAt?: string | null }[] }>('/api/websites')
+const siteOptions = computed(() =>
+  (sitesData.value?.sites ?? []).filter((s) => !s.pendingDeleteAt).map((s) => s.domain)
+)
 
 const revealed = reactive<Record<string, boolean>>({})
 const editingId = ref<string | null>(null)
@@ -212,16 +232,19 @@ const createError = ref('')
 const createForm = reactive({
   label: '',
   permission: 'read_write' as ApiKeyPermission,
+  siteDomain: ''
 })
 const createdPayload = ref<CreatedPayload | null>(null)
 
 const envSnippet = computed(() => {
   const p = createdPayload.value
   if (!p) return ''
-  return `DPANEL_API_KEY=${p.key}\nDPANEL_API_SECRET=${p.secret}`
+  if (p.permission === 'deploy') return `DPANEL_API_KEY=${p.key}\nDPANEL_API_SECRET=${p.secret}`
+  return `DPANEL_API_BASE_URL=http://dpanel:3000\nDPANEL_API_KEY=${p.key}\nDPANEL_API_SECRET=${p.secret}`
 })
 
 function permissionLabel(p: ApiKeyPermission) {
+  if (p === 'deploy') return 'Deploy'
   return p === 'read_write' ? 'Read & Write' : 'Read Only'
 }
 
@@ -279,6 +302,7 @@ function openCreate() {
   createdPayload.value = null
   createForm.label = ''
   createForm.permission = 'read_write'
+  createForm.siteDomain = ''
   createOpen.value = true
 }
 
@@ -290,14 +314,19 @@ function closeCreate() {
 }
 
 async function submitCreate() {
-  creating.value = true
   createError.value = ''
+  if (!createForm.siteDomain) {
+    createError.value = 'Choose the website this key belongs to'
+    return
+  }
+  creating.value = true
   try {
     createdPayload.value = await $fetch<CreatedPayload>('/api/api-keys', {
       method: 'POST',
       body: {
         label: createForm.label,
         permission: createForm.permission,
+        siteDomain: createForm.siteDomain,
       },
     })
   } catch (e: unknown) {

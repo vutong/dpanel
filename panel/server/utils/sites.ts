@@ -2,11 +2,17 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stackRoot } from './stack'
 import { writeRegistryAtomic } from './cache-store'
+import { getRuntimeInfo, type RuntimeId } from '../../utils/runtimes'
+
+export type SiteRuntime = RuntimeId
 
 export type SiteRecord = {
   domain: string
+  /** SiteRuntime for valid records; kept as string so an unknown value does not break the list. */
   runtime: string
   githubUrl?: string
+  /** Git branch to deploy; empty = repository default branch. */
+  branch?: string
   createdAt?: string
   /** ISO UTC — set when soft-deleted; purge after 24h */
   pendingDeleteAt?: string | null
@@ -69,6 +75,18 @@ export function withPendingMeta<T extends SiteRecord>(site: T) {
 }
 
 const DOMAIN_RE = /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/
+const BRANCH_RE = /^(?!.*\.\.)(?!.*\/\/)(?!\/)(?!.*\/$)[A-Za-z0-9._/-]{1,100}$/
+
+/** Empty → '' (default branch). Rejects names git would refuse or that look like options. */
+export function normalizeBranch(raw: string | undefined | null): string {
+  const b = String(raw || '').trim()
+  if (!b) return ''
+  if (!BRANCH_RE.test(b) || b.startsWith('-') || b.endsWith('.lock')) {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid branch name' })
+  }
+  return b
+}
+
 const GITHUB_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+?(?:\.git)?\/?$/i
 
 export function normalizeSiteDomain(raw: string): string {
@@ -112,23 +130,44 @@ export async function getSite(domain: string): Promise<SiteRecord> {
   return site
 }
 
-export async function updateSiteGithubUrl(domain: string, githubUrl: string): Promise<SiteRecord> {
-  const normalized = normalizeSiteDomain(domain)
-  const url = normalizeGithubUrl(githubUrl)
-  const sites = await readSitesRegistry()
-  const idx = sites.findIndex((s) => (s.domain || '').toLowerCase() === normalized)
-  if (idx < 0) {
-    throw createError({ statusCode: 404, statusMessage: 'Site not found' })
-  }
-  sites[idx] = { ...sites[idx], githubUrl: url }
-  await writeRegistryAtomic(sitesPath(), sites)
-  return sites[idx]
+/** Error text for a record whose runtime is not a known RuntimeId (architecture.md §3.1). */
+export function siteRuntimeProblem(site: SiteRecord): string | null {
+  return getRuntimeInfo(site.runtime) ? null : `Unknown runtime "${site.runtime}" — delete and recreate this site`
 }
 
-export async function assertNodeSite(domain: string): Promise<SiteRecord> {
+/** Features that need nginx to serve the site (routing / public domains): every known runtime. */
+export async function assertSiteHasHttpService(domain: string): Promise<SiteRecord> {
   const site = await getSite(domain)
-  if (site.runtime !== 'node') {
-    throw createError({ statusCode: 400, statusMessage: 'This action is only available for Node sites' })
+  const problem = siteRuntimeProblem(site)
+  if (problem) throw createError({ statusCode: 400, statusMessage: problem })
+  return site
+}
+
+/** Features that need containers (resources, container logs): every runtime except static. */
+export async function assertSiteHasContainers(domain: string): Promise<SiteRecord> {
+  const site = await assertSiteHasHttpService(domain)
+  if (!getRuntimeInfo(site.runtime)?.hasContainers) {
+    throw createError({ statusCode: 400, statusMessage: 'This site has no containers (static runtime)' })
   }
   return site
+}
+
+export async function updateSiteSource(
+  domain: string,
+  input: { githubUrl?: string; branch?: string }
+): Promise<SiteRecord> {
+  const normalized = normalizeSiteDomain(domain)
+  const sites = await readSitesRegistry()
+  const idx = sites.findIndex((s) => (s.domain || '').toLowerCase() === normalized)
+  if (idx < 0) throw createError({ statusCode: 404, statusMessage: 'Site not found' })
+  const next: SiteRecord = { ...sites[idx]! }
+  if (input.githubUrl !== undefined) next.githubUrl = normalizeGithubUrl(input.githubUrl)
+  if (input.branch !== undefined) {
+    const b = normalizeBranch(input.branch)
+    if (b) next.branch = b
+    else delete next.branch
+  }
+  sites[idx] = next
+  await writeRegistryAtomic(sitesPath(), sites)
+  return next
 }

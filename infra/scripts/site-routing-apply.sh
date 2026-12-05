@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Apply domain routing for a Node site → nginx vhost + reload.
+# Apply domain routing (wildcard + extraDomains) for a site → nginx vhost + reload. Any runtime.
 # Usage: site-routing-apply.sh <site-domain>
 set -euo pipefail
 
@@ -36,13 +36,15 @@ for s in sites:
         print(f'{d}|{r}')
         sys.exit(0)
 
-# Fallback: input may be a storefront/custom domain; map back to the owning Node site.
+# Fallback: input may be a storefront/custom domain; map back to the owning site.
 candidates = []
+runtimes = {}
 for s in sites:
     d = (s.get('domain') or '').strip().lower()
     r = (s.get('runtime') or '').strip().lower()
-    if r != 'node' or not d:
+    if not d:
         continue
+    runtimes[d] = r
     s_slug = re.sub(r'[^a-zA-Z0-9-]', '', d.replace('.', '-'))
     cfg = os.path.join(routing_path, f'{s_slug}.json')
     wildcard = ''
@@ -63,7 +65,8 @@ for s in sites:
 
 candidates = sorted(set(candidates))
 if len(candidates) == 1:
-    print(f'{candidates[0]}|node')
+    only = candidates[0]
+    print(only + '|' + runtimes.get(only, ''))
     sys.exit(0)
 if len(candidates) > 1:
     print('AMBIGUOUS|' + ','.join(candidates))
@@ -78,7 +81,8 @@ if [[ "${MATCH_DOMAIN}" == "AMBIGUOUS" ]]; then
 fi
 DOMAIN="${MATCH_DOMAIN}"
 export DOMAIN
-[[ "${RUNTIME}" == "node" ]] || die "Routing apply is only available for Node sites"
+[[ -n "${RUNTIME}" ]] || die "Site has no runtime"
+rt_has_state "${DOMAIN}" || die "${DOMAIN} was created by an old dpanel version — delete it and create it again"
 
 # Soft-deleted / suspended sites must not regain an active nginx vhost.
 OFFLINE="$("${PYBIN}" -c "

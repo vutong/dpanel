@@ -1,5 +1,5 @@
 import { requireAuth } from '../../../utils/auth-guard'
-import { assertNodeSite, normalizeSiteDomain } from '../../../utils/sites'
+import { assertSiteHasContainers, normalizeSiteDomain } from '../../../utils/sites'
 import {
   getAppDirSizeBytes,
   readSiteResources
@@ -9,7 +9,7 @@ import {
 export default defineEventHandler(async (event) => {
   requireAuth(event)
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
-  await assertNodeSite(domain)
+  await assertSiteHasContainers(domain)
 
   const config = await readSiteResources(domain)
   const appDirBytes = await getAppDirSizeBytes(domain)

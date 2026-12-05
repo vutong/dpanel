@@ -53,23 +53,16 @@ PY
 [[ "${RUNTIME}" != "PENDING" ]] || die "Site is pending delete — restore instead"
 [[ "${RUNTIME}" != "NOT_SUSPENDED" ]] || die "Site is not suspended"
 
-SLUG="$(site_slug "${DOMAIN}")"
 log "Unsuspending website: ${DOMAIN} (runtime=${RUNTIME})"
 
-# Drop quarantined copy so write_* can recreate active conf cleanly.
+# Drop quarantined copy; the vhost is written again from the runtime state.
 rm -f "${STACK_ROOT}/infra/nginx/conf.d/disabled/${DOMAIN}.conf" 2>/dev/null || true
 
-if [[ "${RUNTIME}" == "node" ]]; then
-  write_node_compose_fragment "${DOMAIN}"
-  write_nginx_node_site "${DOMAIN}"
-  cd "${STACK_ROOT}"
-  if ! stack_compose up -d "node-${SLUG}"; then
-    die "Failed to start Node container for ${DOMAIN}"
-  fi
-elif [[ "${RUNTIME}" == "php" ]]; then
-  write_nginx_php_site "${DOMAIN}"
-else
-  die "Unknown runtime: ${RUNTIME}"
+if ! rt_has_state "${DOMAIN}"; then
+  die "${DOMAIN} was created by an old dpanel version — delete it and create it again"
+fi
+if ! site_runtime_start_active "${DOMAIN}"; then
+  die "Failed to start ${DOMAIN} — see Websites → site → logs"
 fi
 
 nginx_test_stack 1 || die "nginx -t failed after unsuspend"

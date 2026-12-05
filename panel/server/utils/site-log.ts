@@ -1,51 +1,38 @@
 import { execFile } from 'node:child_process'
-import { writeFile, readFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
-import { normalizeSiteDomain, assertNodeSite } from './sites'
-import { domainSlug, siteOpLogPath, stackRoot, type SiteLogKind } from './stack'
+import { assertSiteHasContainers, normalizeSiteDomain } from './sites'
+import { siteOpLogPath, stackRoot, type SiteLogKind } from './stack'
+import { activeContainers } from './runtime/info'
 
 const execFileAsync = promisify(execFile)
 
-async function composeProjectName(): Promise<string> {
-  try {
-    const raw = await readFile(`${stackRoot()}/.env`, 'utf8')
-    const m = raw.match(/^COMPOSE_PROJECT_NAME=(.+)$/m)
-    if (m?.[1]) return m[1].trim().replace(/^["']|["']$/g, '')
-  } catch {
-    /* use default */
-  }
-  return 'dpanel'
-}
-
-async function nodeContainerNameAsync(domain: string): Promise<string> {
-  const project = await composeProjectName()
-  return `${project}-node-${domainSlug(domain)}`
-}
-
+/** Clear an op log, or the Docker logs of every container of the active release. */
 export async function clearSiteLog(domain: string, op: SiteLogKind) {
   const normalized = normalizeSiteDomain(domain)
-  await assertNodeSite(normalized)
 
   if (op === 'container') {
-    const cname = await nodeContainerNameAsync(normalized)
-    let logpath = ''
-    try {
-      const { stdout } = await execFileAsync('docker', ['inspect', '--format', '{{.LogPath}}', cname], {
-        timeout: 15_000,
-        maxBuffer: 1024 * 1024
-      })
-      logpath = stdout.trim()
-    } catch {
-      throw createError({
-        statusCode: 404,
-        statusMessage: `Container ${cname} not found — start the site or Rebuild first`
-      })
+    await assertSiteHasContainers(normalized)
+    const containers = await activeContainers(normalized)
+    if (!containers.length) {
+      throw createError({ statusCode: 404, statusMessage: 'No running release — Deploy first' })
     }
-    if (!logpath) {
-      throw createError({ statusCode: 500, statusMessage: `Could not resolve Docker log path for ${cname}` })
+    let cleared = 0
+    for (const { container } of containers) {
+      try {
+        const { stdout } = await execFileAsync('docker', ['inspect', '--format', '{{.LogPath}}', container], {
+          timeout: 15_000,
+          maxBuffer: 1024 * 1024
+        })
+        const logpath = stdout.trim()
+        if (!logpath) continue
+        await writeFile(logpath, '', 'utf8')
+        cleared += 1
+      } catch {
+        /* container gone (stopped release) — nothing to clear */
+      }
     }
-    await writeFile(logpath, '', 'utf8')
-    return { ok: true as const, domain: normalized, op, cleared: 'docker' as const }
+    return { ok: true as const, domain: normalized, op, cleared: 'docker' as const, containers: cleared }
   }
 
   const path = siteOpLogPath(normalized, op)

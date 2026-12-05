@@ -1,5 +1,5 @@
 import { requireAuth } from '../../../utils/auth-guard'
-import { assertNodeSite, normalizeSiteDomain } from '../../../utils/sites'
+import { assertSiteHasHttpService, normalizeSiteDomain } from '../../../utils/sites'
 import { readSiteRouting, routingConfigExists } from '../../../utils/site-routing'
 import { runScript } from '../../../utils/stack'
 
@@ -20,7 +20,7 @@ async function detectServerIp(): Promise<string> {
 export default defineEventHandler(async (event) => {
   requireAuth(event)
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
-  await assertNodeSite(domain)
+  await assertSiteHasHttpService(domain)
 
   const routing = await readSiteRouting(domain)
   const serverIp = await detectServerIp()

@@ -8,6 +8,10 @@ export type SecurityEventKind =
   | 'login_brute'
   | 'malware_found'
   | 'security_install'
+  /** Env group value shown in the panel (isolation.md §4) — the value itself is never stored. */
+  | 'secret_reveal'
+  /** Webhook secret, registry token or site API key created / replaced. */
+  | 'secret_change'
 
 export type SecurityEventSource =
   | 'fail2ban'

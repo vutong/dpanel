@@ -33,6 +33,14 @@ if [[ -f "${STACK_ROOT}/compose.yml" ]]; then
   shopt -u nullglob
 fi
 
+# Site containers (runtime model: label dpanel.site) and their networks.
+while read -r id; do
+  [[ -n "$id" ]] && docker rm -f "$id" 2>/dev/null || true
+done < <(docker ps -aq --filter "label=dpanel.site" 2>/dev/null || true)
+while read -r net; do
+  [[ -n "$net" ]] && docker network rm "$net" 2>/dev/null || true
+done < <(docker network ls --format '{{.Name}}' 2>/dev/null | grep -E '^(dpsite-|dpanel-api$)' || true)
+
 # Stop any leftover containers matching project name
 while read -r id; do
   [[ -n "$id" ]] && docker rm -f "$id" 2>/dev/null || true

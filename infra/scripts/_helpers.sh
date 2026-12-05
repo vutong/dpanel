@@ -49,15 +49,11 @@ _stack_compose_plugin_dirs() {
   fi
 }
 
-# docker compose with compose.yml + all compose.d/*.yml (per-site Node SSR services).
+# docker compose for the main stack (compose.yml only). Sites run as their own compose
+# projects (dpsite-<slug>, compose.d/sites/<slug>.yml) — see _runtime.sh.
 stack_compose() {
   local -a args=(-f "${STACK_ROOT}/compose.yml")
-  local f plugin_dirs
-  shopt -s nullglob
-  for f in "${STACK_ROOT}"/compose.d/*.yml; do
-    args+=(-f "$f")
-  done
-  shopt -u nullglob
+  local plugin_dirs
 
   plugin_dirs="$(_stack_compose_plugin_dirs)"
   if [[ -n "${plugin_dirs}" ]]; then
@@ -106,11 +102,6 @@ _nginx_container_id() {
   [[ -n "${cid}" ]] && { echo "${cid}"; return 0; }
   cid="$(docker ps -q -f "name=nginx" -f "status=running" 2>/dev/null | head -1)"
   [[ -n "${cid}" ]] && echo "${cid}"
-}
-
-_node_container_name() {
-  local slug="$1"
-  echo "$(_stack_project_name)-node-${slug}"
 }
 
 docker_stop_container_by_name() {
@@ -352,73 +343,6 @@ site_slug() {
   echo "$1" | tr '.' '-' | tr -cd 'a-zA-Z0-9-'
 }
 
-# YAML lines for Docker resource limits (from data/panel/site-resources/<slug>.json).
-_site_resource_compose_lines() {
-  local domain="$1"
-  local slug res cpu mem disk
-  slug="$(site_slug "$domain")"
-  res="${STACK_ROOT}/data/panel/site-resources/${slug}.json"
-  cpu=0
-  mem=0
-  disk=0
-  if [[ -f "${res}" ]] && ensure_python3 >/dev/null 2>&1; then
-    read -r cpu mem disk <<< "$("${PYBIN}" -c "
-import json
-with open('${res}') as f:
-    d = json.load(f)
-print(float(d.get('cpuLimit') or 0), int(d.get('memoryMb') or 0), int(d.get('diskGb') or 0))
-" 2>/dev/null || echo "0 0 0")"
-  fi
-  if awk "BEGIN {exit !(${cpu} > 0)}" 2>/dev/null; then
-    echo "    cpus: ${cpu}"
-  fi
-  if [[ "${mem}" -gt 0 ]] 2>/dev/null; then
-    echo "    mem_limit: ${mem}m"
-  fi
-  if [[ "${disk}" -gt 0 ]] 2>/dev/null; then
-    echo "    storage_opt:"
-    echo "      size: ${disk}G"
-  fi
-}
-
-write_node_compose_fragment() {
-  local domain="$1"
-  local slug frag extras
-  slug="$(site_slug "$domain")"
-  frag="${STACK_ROOT}/compose.d/node-${slug}.yml"
-  mkdir -p "${STACK_ROOT}/compose.d"
-  # shellcheck source=/dev/null
-  [[ -f "${STACK_ROOT}/.env" ]] && source "${STACK_ROOT}/.env"
-  cat > "${frag}" <<EOF
-services:
-  node-${slug}:
-    build:
-      context: ./infra/docker/node
-      dockerfile: Dockerfile
-    container_name: ${PROJECT_NAME:-${COMPOSE_PROJECT_NAME:-dpanel}}-node-${slug}
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      HOST: "0.0.0.0"
-      NITRO_HOST: "0.0.0.0"
-      PORT: "3000"
-      NITRO_PORT: "3000"
-      NUXT_HOST: "0.0.0.0"
-      NUXT_PORT: "3000"
-      DPANEL_SITE_DOMAIN: ${domain}
-    # sh so a replaced entrypoint does not need the executable bit
-    command: ["sh", "/entrypoint.sh"]
-    volumes:
-      - ./apps/${domain}:/app
-    networks:
-      - stack
-EOF
-  extras="$(_site_resource_compose_lines "${domain}" || true)"
-  if [[ -n "${extras}" ]]; then
-    printf '%s\n' "${extras}" >> "${frag}"
-  fi
-}
-
 # Print wildcard base on line 1, extra domains (space-separated) on line 2.
 _site_routing_read_json() {
   local routing_json="$1"
@@ -460,7 +384,9 @@ try {
   return 1
 }
 
-write_nginx_node_site() {
+# server_name list for a site: domain + wildcard base (www + *.) + extraDomains
+# from data/panel/site-routing/<slug>.json. Same for every runtime (architecture.md §5).
+site_server_names() {
   local domain="$1"
   local slug server_names wildcard_base extra_line routing_json
   local -a routing_lines=()
@@ -485,17 +411,38 @@ write_nginx_node_site() {
       server_names="${server_names} ${extra_line}"
     fi
   fi
+  echo "${server_names}"
+}
 
-  echo "[dpanel] nginx server_name for ${domain}: ${server_names}" >&2
-  cat > "${STACK_ROOT}/infra/nginx/conf.d/${domain}.conf" <<EOF
+# Write conf.d/<domain>.conf atomically from stdin.
+_nginx_write_vhost_file() {
+  local domain="$1"
+  local dir="${STACK_ROOT}/infra/nginx/conf.d"
+  local tmp
+  mkdir -p "${dir}"
+  tmp="$(mktemp "${dir}/.${domain}.XXXXXX")"
+  cat >"${tmp}"
+  chmod 644 "${tmp}"
+  mv -f "${tmp}" "${dir}/${domain}.conf"
+}
+
+# Reverse proxy to a container (docker / compose / image / node). Upstream resolved at request
+# time (resolver + set) so nginx starts even while the container is down.
+write_nginx_proxy_site() {
+  local domain="$1" upstream="$2"
+  local names
+  [[ "${upstream}" =~ ^[a-z0-9][a-z0-9.-]*:[0-9]{1,5}$ ]] || { echo "[dpanel] ERROR: bad upstream ${upstream}" >&2; return 1; }
+  names="$(site_server_names "${domain}")" || return 1
+  echo "[dpanel] nginx server_name for ${domain}: ${names}" >&2
+  _nginx_write_vhost_file "${domain}" <<EOT
 server {
     listen 80;
-    server_name ${server_names};
+    server_name ${names};
     resolver 127.0.0.11 valid=10s ipv6=off;
 
     location / {
-        set \$node_upstream node-${slug}:3000;
-        proxy_pass http://\$node_upstream;
+        set \$upstream ${upstream};
+        proxy_pass http://\$upstream;
         proxy_http_version 1.1;
         proxy_connect_timeout 30s;
         proxy_send_timeout 300s;
@@ -508,7 +455,125 @@ server {
         proxy_set_header Connection "upgrade";
     }
 }
-EOF
+EOT
+}
+
+# Static runtime: root = one release folder (apps/<domain>/.releases/<release>, seen by nginx under
+# /var/www/apps). Symlinks and dotfiles are refused so a release cannot expose files outside it.
+write_nginx_static_site() {
+  local domain="$1" root="$2" spa="${3:-0}"
+  local names fallback
+  [[ "${root}" == "/var/www/apps/${domain}/.releases/"* ]] || { echo "[dpanel] ERROR: bad static root" >&2; return 1; }
+  names="$(site_server_names "${domain}")" || return 1
+  fallback='=404'
+  [[ "${spa}" == "1" ]] && fallback='/index.html'
+  _nginx_write_vhost_file "${domain}" <<EOT
+server {
+    listen 80;
+    server_name ${names};
+    root ${root};
+    index index.html;
+    disable_symlinks on;
+
+    location ^~ /.well-known/ {
+        try_files \$uri =404;
+    }
+    location ~ /\. {
+        return 404;
+    }
+    location / {
+        try_files \$uri \$uri/ ${fallback};
+    }
+}
+EOT
+}
+
+# PHP preset: nginx serves apps/<domain>/public, PHP goes to the site's own php-fpm container.
+write_nginx_fastcgi_site() {
+  local domain="$1" upstream="$2"
+  local names
+  [[ "${upstream}" =~ ^[a-z0-9][a-z0-9.-]*:[0-9]{1,5}$ ]] || { echo "[dpanel] ERROR: bad upstream ${upstream}" >&2; return 1; }
+  names="$(site_server_names "${domain}")" || return 1
+  _nginx_write_vhost_file "${domain}" <<EOT
+server {
+    listen 80;
+    server_name ${names};
+    root /var/www/apps/${domain}/public;
+    index index.php index.html;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    client_max_body_size 64m;
+
+    location ~ /\.(?!well-known) {
+        return 404;
+    }
+    location / {
+        try_files \$uri \$uri/ /index.php?\$query_string;
+    }
+    location ~ \.php\$ {
+        try_files \$uri =404;
+        set \$php_upstream ${upstream};
+        fastcgi_pass \$php_upstream;
+        fastcgi_index index.php;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        include fastcgi_params;
+    }
+}
+EOT
+}
+
+# Site created but nothing deployed yet.
+write_nginx_pending_site() {
+  local domain="$1"
+  local names
+  names="$(site_server_names "${domain}")" || return 1
+  _nginx_write_vhost_file "${domain}" <<EOT
+server {
+    listen 80;
+    server_name ${names};
+
+    location / {
+        default_type text/plain;
+        return 503 "Site is not deployed yet\n";
+    }
+}
+EOT
+}
+
+# Write the vhost from data/panel/site-runtime/<slug>.json (active release).
+site_write_vhost() {
+  local domain="$1"
+  local runtime upstream static_root spa
+  if ! rt_has_state "${domain}"; then
+    echo "[dpanel] ${domain}: no runtime state — vhost left unchanged" >&2
+    return 1
+  fi
+  runtime="$(rt_state_get "${domain}" runtime)"
+  upstream="$(rt_state_get "${domain}" activeUpstream)"
+  static_root="$(rt_state_get "${domain}" activeStaticRoot)"
+  spa="$(rt_state_get "${domain}" activeStaticSpa)"
+  case "${runtime}" in
+    static)
+      if [[ -n "${static_root}" ]]; then
+        write_nginx_static_site "${domain}" "${static_root}" "${spa}"
+      else
+        write_nginx_pending_site "${domain}"
+      fi
+      ;;
+    php)
+      if [[ -n "${upstream}" ]]; then
+        write_nginx_fastcgi_site "${domain}" "${upstream}"
+      else
+        write_nginx_pending_site "${domain}"
+      fi
+      ;;
+    *)
+      if [[ -n "${upstream}" ]]; then
+        write_nginx_proxy_site "${domain}" "${upstream}"
+      else
+        write_nginx_pending_site "${domain}"
+      fi
+      ;;
+  esac
 }
 
 # Regenerate nginx vhost from data/panel/site-routing/<slug>.json (wildcard + extraDomains) and reload.
@@ -519,7 +584,7 @@ site_apply_nginx_routing() {
   slug="$(site_slug "${domain}")"
   routing_json="${STACK_ROOT}/data/panel/site-routing/${slug}.json"
 
-  write_nginx_node_site "${domain}" || return 1
+  site_write_vhost "${domain}" || return 1
 
   if [[ -f "${routing_json}" ]] && grep -q '"wildcardBase"[[:space:]]*:[[:space:]]*"[^"]' "${routing_json}" 2>/dev/null; then
     if ! grep -qF '*.' "${STACK_ROOT}/infra/nginx/conf.d/${domain}.conf" 2>/dev/null; then
@@ -563,317 +628,43 @@ print(' '.join(h for h in extras if h not in names))
   nginx_reload_stack 2>/dev/null || return 1
 }
 
-write_nginx_php_site() {
-  local domain="$1"
-  cat > "${STACK_ROOT}/infra/nginx/conf.d/${domain}.conf" <<EOF
-server {
-    listen 80;
-    server_name ${domain};
-    root /var/www/apps/${domain}/public;
-    index index.php index.html;
-
-    location / {
-        try_files \$uri \$uri/ /index.php?\$query_string;
-    }
-
-    location ~ \\.php\$ {
-        fastcgi_pass php-fpm:9000;
-        fastcgi_index index.php;
-        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
-        include fastcgi_params;
-    }
-}
-EOF
-}
-
-# Regenerate site nginx + compose.d from panel registry (fixes stale upstream configs).
-# Skips pending-delete and suspended sites (stay offline until restore/unsuspend/purge).
+# Regenerate vhosts of every online site from its runtime state.
+# Pending-delete and suspended sites stay offline until restore / unsuspend / purge.
 sync_site_configs() {
-  local sites_file="${STACK_ROOT}/data/panel/sites.json"
-  [[ -f "${sites_file}" ]] || return 0
   ensure_python3 >/dev/null 2>&1 || return 0
-
-  export SITES_FILE="${sites_file}"
-  while IFS='|' read -r domain runtime; do
+  local domain runtime offline has_state
+  while IFS=$'\x1f' read -r domain runtime offline has_state; do
     [[ -n "${domain}" ]] || continue
-    if [[ "${runtime}" == "node" ]]; then
-      write_node_compose_fragment "${domain}"
-      write_nginx_node_site "${domain}"
-    elif [[ "${runtime}" == "php" ]]; then
-      write_nginx_php_site "${domain}"
+    if [[ "${has_state}" != "1" ]]; then
+      echo "[dpanel] WARNING: ${domain} (${runtime}) was created by an old dpanel version — delete and recreate it" >&2
+      continue
     fi
-  done < <("${PYBIN}" -c "
-import json, os
-with open(os.environ['SITES_FILE']) as f:
-    for s in json.load(f):
-        d = s.get('domain') or ''
-        r = s.get('runtime') or ''
-        offline = (s.get('pendingDeleteAt') or '').strip() or (s.get('suspendedAt') or '').strip()
-        if d and not offline:
-            print(f'{d}|{r}')
-" 2>/dev/null)
+    site_write_vhost "${domain}" || true
+  done < <(rt_py sites 0)
 }
 
-# Quarantine nginx + stop Node for pending-delete and suspended sites.
+# Quarantine nginx + stop containers for pending-delete and suspended sites.
 ensure_pending_sites_offline() {
-  local sites_file="${STACK_ROOT}/data/panel/sites.json"
-  [[ -f "${sites_file}" ]] || return 0
   ensure_python3 >/dev/null 2>&1 || return 0
-
-  export SITES_FILE="${sites_file}"
   mkdir -p "${STACK_ROOT}/infra/nginx/conf.d/disabled"
-
-  while IFS='|' read -r domain runtime; do
-    [[ -n "${domain}" ]] || continue
-    local active="${STACK_ROOT}/infra/nginx/conf.d/${domain}.conf"
+  local domain runtime offline has_state active
+  while IFS=$'\x1f' read -r domain runtime offline has_state; do
+    [[ -n "${domain}" && "${offline}" == "1" ]] || continue
+    active="${STACK_ROOT}/infra/nginx/conf.d/${domain}.conf"
     if [[ -f "${active}" ]]; then
       mv -f "${active}" "${STACK_ROOT}/infra/nginx/conf.d/disabled/${domain}.conf" 2>/dev/null || true
     fi
-    if [[ "${runtime}" == "node" ]]; then
-      local slug
-      slug="$(site_slug "${domain}")"
-      docker_stop_container_by_name "$(_node_container_name "${slug}")"
-    fi
-  done < <("${PYBIN}" -c "
-import json, os
-with open(os.environ['SITES_FILE']) as f:
-    for s in json.load(f):
-        d = (s.get('domain') or '').strip()
-        offline = (s.get('pendingDeleteAt') or '').strip() or (s.get('suspendedAt') or '').strip()
-        if d and offline:
-            r = (s.get('runtime') or '').strip()
-            print(f'{d}|{r}')
-" 2>/dev/null)
+    site_runtime_stop "${domain}" || true
+  done < <(rt_py sites 1)
 }
 
+# Main stack up, then put offline sites back offline and re-connect nginx to site networks
+# (a recreated nginx container loses networks joined with `docker network connect`).
 stack_compose_up_sites() {
   cd "${STACK_ROOT}"
   stack_compose up -d --remove-orphans 2>/dev/null || true
-  # Offline sites stay in sites.json + compose.d — compose up would restart them.
   ensure_pending_sites_offline
-}
-
-# Wait until site Node container is running and not in a restart loop.
-_node_container_wait_ready() {
-  local cname="$1"
-  local max_wait="${2:-90}"
-  local i cid status restarting
-  for ((i = 0; i < max_wait; i++)); do
-    cid="$(docker ps -aq -f "name=^${cname}$" 2>/dev/null | head -1)"
-    [[ -n "${cid}" ]] || { sleep 2; continue; }
-    status="$(docker inspect -f '{{.State.Status}}' "${cid}" 2>/dev/null || echo "")"
-    restarting="$(docker inspect -f '{{.State.Restarting}}' "${cid}" 2>/dev/null || echo false)"
-    if [[ "${status}" == "running" && "${restarting}" != "true" ]]; then
-      echo "${cid}"
-      return 0
-    fi
-    sleep 2
-  done
-  return 1
-}
-
-_node_container_log_tail() {
-  local cname="$1"
-  local lines="${2:-60}"
-  echo "[dpanel] --- docker logs ${cname} (last ${lines} lines) ---" >&2
-  docker logs --tail "${lines}" "${cname}" 2>&1 || true
-  echo "[dpanel] --- end docker logs ---" >&2
-}
-
-# Copy the current node runtime into a site container (no image rebuild).
-_node_refresh_runtime() {
-  local cname="$1"
-  local src="${STACK_ROOT}/infra/docker/node/runtime"
-  local i cid
-  [[ -f "${src}/load-dotenv.js" && -f "${src}/entrypoint.sh" && -f "${src}/load-dotenv.sh" ]] || return 1
-  cid=""
-  for ((i = 0; i < 15; i++)); do
-    cid="$(docker ps -aq -f "name=^${cname}$" 2>/dev/null | head -1)"
-    [[ -n "${cid}" ]] && break
-    sleep 1
-  done
-  [[ -n "${cid}" ]] || return 1
-  for ((i = 0; i < 5; i++)); do
-    if docker cp "${src}/entrypoint.sh" "${cid}:/entrypoint.sh" \
-      && docker cp "${src}/load-dotenv.sh" "${cid}:/load-dotenv.sh" \
-      && docker cp "${src}/load-dotenv.js" "${cid}:/load-dotenv.js" \
-      && docker cp "${src}/node-env-bridge.sh" "${cid}:/node-env-bridge.sh"; then
-      docker exec "${cid}" chmod 755 /entrypoint.sh /load-dotenv.sh /node-env-bridge.sh 2>/dev/null || true
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-# HTTP readiness for site Node apps. Probe IPv4 then IPv6 loopback.
-# Any HTTP response counts (incl. 4xx/5xx) — curl -f would false-fail SSR error pages.
-# On success prints the working base URL (e.g. http://127.0.0.1:3000) to stdout.
-_node_app_http_ready() {
-  local cid="$1"
-  local port="${2:-3000}"
-  local host path url
-  for host in "127.0.0.1" "[::1]"; do
-    for path in "/" "/api/health"; do
-      url="http://${host}:${port}${path}"
-      # curl without -f: connection + any HTTP status = up
-      if docker exec "${cid}" curl -g -s --connect-timeout 2 --max-time 3 -o /dev/null "${url}" 2>/dev/null; then
-        echo "http://${host}:${port}"
-        return 0
-      fi
-      # wget: exit 8 = server error response (still means listening)
-      if docker exec "${cid}" sh -c "wget -q -O /dev/null --timeout=3 '${url}' 2>/dev/null; ec=\$?; [ \$ec -eq 0 ] || [ \$ec -eq 8 ]" 2>/dev/null; then
-        echo "http://${host}:${port}"
-        return 0
-      fi
-    done
-  done
-  return 1
-}
-
-# Contextual hints after listen failure (avoid mongoose / MONGODB_URI false leads).
-_node_app_listen_fail_hints() {
-  local cid="$1"
-  local domain="$2"
-  local app_dir="$3"
-  local pkg="${app_dir}/package.json"
-  local envf="${app_dir}/.env"
-  local needs_mongo=0 has_uri=0
-
-  if [[ -f "${pkg}" ]] && grep -qE '"mongoose"|"mongodb"' "${pkg}" 2>/dev/null; then
-    needs_mongo=1
-  fi
-
-  if [[ "${needs_mongo}" -eq 1 ]]; then
-    if [[ -f "${pkg}" ]] && grep -q '"mongoose"' "${pkg}" 2>/dev/null \
-      && ! docker exec "${cid}" sh -c 'test -d node_modules/mongoose' 2>/dev/null; then
-      echo "[dpanel] Hint: package.json lists mongoose but it is missing — npm install mongoose and Rebuild" >&2
-    fi
-    if [[ -f "${envf}" ]]; then
-      if grep -qE '^(NUXT_MONGODB_URI|MONGODB_URI)=' "${envf}" 2>/dev/null; then
-        has_uri=1
-      fi
-    fi
-    if [[ "${has_uri}" -eq 0 ]]; then
-      echo "[dpanel] Hint: set NUXT_MONGODB_URI in apps/${domain}/.env (panel → Edit .env); MONGODB_URI is also mapped if present" >&2
-    fi
-  fi
-}
-
-# npm install + build inside the per-site Node container, then restart (caller should hold site_ops_lock).
-node_container_build() {
-  local domain="$1"
-  local node_modules_mode="${2:-auto}"
-  local slug svc cname node_cid app_dir
-  [[ -n "${domain}" ]] || return 1
-  slug="$(site_slug "${domain}")"
-  svc="node-${slug}"
-  cname="$(_node_container_name "${slug}")"
-  app_dir="${STACK_ROOT}/apps/${domain}"
-
-  [[ -f "${app_dir}/package.json" ]] || {
-    echo "[dpanel] No package.json in apps/${domain}/ — deploy code first" >&2
-    return 1
-  }
-
-  cd "${STACK_ROOT}"
-  write_node_compose_fragment "${domain}"
-  stack_compose up -d "${svc}" 2>/dev/null || true
-
-  if _node_refresh_runtime "${cname}"; then
-    echo "[dpanel] Refreshing node entrypoint (safe .env load)…" >&2
-    docker restart "${cname}" >/dev/null 2>&1 || true
-  else
-    echo "[dpanel] warning: node runtime scripts were not updated in ${cname}" >&2
-  fi
-
-  node_cid="$(_node_container_wait_ready "${cname}" 90)" || {
-    echo "[dpanel] Node container not ready (${cname}) — check: docker ps -a | grep ${slug}" >&2
-    _node_container_log_tail "${cname}" 40
-    return 1
-  }
-
-  echo "[dpanel] npm install & build for ${domain} (container ${cname})…" >&2
-  docker exec -e DPANEL_NODE_MODULES_MODE="${node_modules_mode}" "${node_cid}" bash -lc '
-    set -euo pipefail
-    if [ -f .env ] && [ -f /load-dotenv.js ]; then
-      eval "$(node /load-dotenv.js .env)"
-    fi
-    mode="${DPANEL_NODE_MODULES_MODE:-auto}"
-
-    install_once() {
-      # Site containers inherit NODE_ENV=production from the stack .env.
-      # npm then skips devDependencies, and nuxt prepare fails on modules such as @nuxt/eslint.
-      if [ -f package-lock.json ]; then
-        npm ci --include=dev || return 1
-      else
-        npm install --include=dev || return 1
-      fi
-    }
-
-    if [ "${mode}" = "clean" ]; then
-      echo "[dpanel] clean: removing node_modules and .nuxt" >&2
-      rm -rf node_modules .nuxt
-      install_once
-    elif [ "${mode}" = "keep" ]; then
-      install_once
-    elif [ "${mode}" = "auto" ] || [ -z "${mode}" ]; then
-      if ! install_once; then
-        echo "[dpanel] auto: npm install failed; cleaning node_modules and .nuxt, then retrying…" >&2
-        rm -rf node_modules .nuxt
-        install_once
-      fi
-    else
-      echo "[dpanel] Invalid DPANEL_NODE_MODULES_MODE=${mode} — defaulting to auto" >&2
-      if ! install_once; then
-        rm -rf node_modules .nuxt
-        install_once
-      fi
-    fi
-    if grep -q "\"mongoose\"" package.json 2>/dev/null && [ ! -d node_modules/mongoose ]; then
-      echo "[dpanel] Installing mongoose (listed in package.json)…"
-      npm install --include=dev mongoose
-    fi
-    npm run build
-  ' || {
-    _node_container_log_tail "${cname}" 40
-    return 1
-  }
-
-  if [[ ! -f "${app_dir}/.output/server/index.mjs" ]]; then
-    echo "[dpanel] Build finished but missing .output/server/index.mjs — check package.json build script" >&2
-    return 1
-  fi
-
-  echo "[dpanel] Restarting ${cname}…" >&2
-  docker restart "${cname}" 2>/dev/null || return 1
-
-  node_cid="$(_node_container_wait_ready "${cname}" 90)" || {
-    echo "[dpanel] Container did not become ready after restart" >&2
-    _node_container_log_tail "${cname}" 80
-    return 1
-  }
-
-  local i ready_url=""
-  echo "[dpanel] Waiting for app on :3000 (probe 127.0.0.1 then [::1])…" >&2
-  for ((i = 0; i < 45; i++)); do
-    if ready_url="$(_node_app_http_ready "${node_cid}" 3000)"; then
-      echo "[dpanel] App responding on ${ready_url}" >&2
-      break
-    fi
-    sleep 2
-  done
-
-  if [[ -z "${ready_url}" ]]; then
-    echo "[dpanel] Build OK but app not listening on :3000 yet (IPv4 127.0.0.1 and IPv6 ::1 both failed)" >&2
-    _node_container_log_tail "${cname}" 80
-    _node_app_listen_fail_hints "${node_cid}" "${domain}" "${app_dir}"
-    return 1
-  fi
-
-  # sync:dpanel-routing runs after rebuild marks ok (see site-rebuild.sh) so a hung
-  # MongoDB/API sync cannot keep the panel console on "Running" forever.
-  return 0
+  bash "${STACK_ROOT}/infra/scripts/site-network-ensure.sh" 2>/dev/null || true
 }
 
 # Run a command with a wall-clock timeout (uses timeout(1) or portable background+kill).
@@ -908,50 +699,10 @@ run_with_timeout() {
   return "${rc}"
 }
 
-# Best-effort: npm run sync:dpanel-routing inside the site container (timeout), then refresh nginx.
-# Never fails the rebuild — console/UI completion must not wait on MongoDB sync.
-site_sync_dpanel_routing_best_effort() {
-  local domain="$1"
-  local sync_timeout="${2:-90}"
-  local slug cname node_cid
-  [[ -n "${domain}" ]] || return 0
-  slug="$(site_slug "${domain}")"
-  cname="$(_node_container_name "${slug}")"
-  node_cid="$(docker ps -aq -f "name=^${cname}$" 2>/dev/null | head -1)"
-  [[ -n "${node_cid}" ]] || return 0
-
-  if ! docker exec "${node_cid}" sh -c 'node -e "const p=require(\"./package.json\"); process.exit(p.scripts && p.scripts[\"sync:dpanel-routing\"] ? 0 : 1)"' 2>/dev/null; then
-    return 0
-  fi
-
-  echo "[dpanel] Syncing custom store domains from MongoDB (sync:dpanel-routing, timeout ${sync_timeout}s)…" >&2
-  local sync_rc=0
-  run_with_timeout "${sync_timeout}" docker exec "${node_cid}" sh -c '
-    set -e
-    if [ -f .env ] && [ -f /load-dotenv.js ]; then eval "$(node /load-dotenv.js .env)"; fi
-    npm run sync:dpanel-routing
-  ' 2>&1 || sync_rc=$?
-
-  if [[ "${sync_rc}" -eq 124 ]]; then
-    echo "[dpanel] Warning: custom domain sync timed out after ${sync_timeout}s — rebuild already complete; run: npm run sync:dpanel-routing" >&2
-    return 0
-  fi
-  if [[ "${sync_rc}" -ne 0 ]]; then
-    echo "[dpanel] Warning: custom domain sync failed — rebuild already complete; fix MongoDB/dpanel env and run: npm run sync:dpanel-routing" >&2
-    return 0
-  fi
-
-  echo "[dpanel] Re-applying nginx routing after domain sync…" >&2
-  site_apply_nginx_routing "${domain}" 2>/dev/null || {
-    echo "[dpanel] Warning: nginx re-apply after sync failed — run: sudo bash ${STACK_ROOT}/infra/scripts/site-routing-apply.sh ${domain}" >&2
-  }
-  return 0
-}
-
-# After site create from panel: start Node service + reload nginx (never "compose up nginx" — depends_on dpanel → 502).
+# After site create from panel: reload nginx in the background (never "compose up nginx" —
+# depends_on dpanel → 502 while the panel answers the request).
 site_finalize_async() {
   local log_name="${1:-site-ops}"
-  local node_svc="${2:-}"
   mkdir -p "${STACK_ROOT}/logs/node"
   nohup bash -c "
     sleep 0.5
@@ -960,21 +711,21 @@ site_finalize_async() {
     # shellcheck source=_helpers.sh
     source \"\${STACK_ROOT}/infra/scripts/_helpers.sh\"
     site_ops_lock_acquire
-    [[ -n \"${node_svc}\" ]] && stack_compose up -d \"${node_svc}\" 2>/dev/null || true
     nginx_reload_stack 2>/dev/null || true
     site_ops_lock_release
   " >> "${STACK_ROOT}/logs/node/${log_name}.log" 2>&1 &
   disown 2>/dev/null || true
 }
 
-# Background finish after site-delete.sh removed registry + configs (docker-only — no compose up/stop).
+# Background finish after site-delete.sh --purge removed registry + configs:
+# containers, networks, images, compose file, app folder, data folders.
 site_delete_finish_background() {
   local domain="$1"
   local slug="$2"
-  local had_node="${3:-0}"
-  local app_dir="${STACK_ROOT}/apps/${domain}"
   local log_name="site-delete-${slug}"
   local delete_log="${STACK_ROOT}/logs/node/${log_name}.log"
+  [[ "${domain}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$ ]] || return 1
+  [[ "${slug}" =~ ^[a-zA-Z0-9-]+$ ]] || return 1
   mkdir -p "${STACK_ROOT}/logs/node"
   nohup bash -c "
     sleep 0.3
@@ -983,12 +734,10 @@ site_delete_finish_background() {
     # shellcheck source=_helpers.sh
     source \"\${STACK_ROOT}/infra/scripts/_helpers.sh\"
     site_ops_lock_acquire
-    if [[ -d '${app_dir}' ]]; then
-      rm -rf '${app_dir}'
-      echo '[dpanel] Deleted ${app_dir}/' >&2
-    fi
-    if [[ ${had_node} -eq 1 ]]; then
-      docker_stop_container_by_name \"\$(_node_container_name '${slug}')\"
+    site_runtime_remove '${domain}' '${slug}' || true
+    if [[ -d '${STACK_ROOT}/apps/${domain}' ]]; then
+      rm -rf '${STACK_ROOT}/apps/${domain}'
+      echo '[dpanel] Deleted apps/${domain}/' >&2
     fi
     prune_orphan_site_artifacts --no-up --docker-only 2>/dev/null || true
     nginx_reload_stack 2>/dev/null || true
@@ -1075,14 +824,6 @@ nginx_reload_stack() {
   return 1
 }
 
-# Legacy v1 nginx: proxy_pass http://node-<slug>:3000 (resolved at boot → fails if container down).
-is_legacy_node_vhost() {
-  local f="$1"
-  [[ -f "$f" ]] || return 1
-  grep -qE 'proxy_pass[[:space:]]+http://node-' "$f" 2>/dev/null \
-    && ! grep -q 'resolver 127.0.0.11' "$f" 2>/dev/null
-}
-
 site_runtime_from_registry() {
   local domain="$1"
   local sites_file="${STACK_ROOT}/data/panel/sites.json"
@@ -1100,126 +841,62 @@ with open(os.environ['SITES_FILE']) as f:
 " 2>/dev/null || true
 }
 
-# Rewrite or quarantine old static-upstream Node vhosts (safe when node container is not up yet).
-fix_legacy_nginx_vhosts() {
-  local f domain runtime
-  mkdir -p "${STACK_ROOT}/infra/nginx/conf.d/disabled"
-  shopt -s nullglob
-  for f in "${STACK_ROOT}"/infra/nginx/conf.d/*.conf; do
-    [[ -f "$f" ]] || continue
-    domain="$(basename "$f" .conf)"
-    [[ "${domain}" == "00-default-404" || "${domain}" == "10-panel" ]] && continue
-    is_legacy_node_vhost "$f" || continue
-    runtime="$(site_runtime_from_registry "${domain}")"
-    if [[ "${runtime}" == "node" ]]; then
-      write_nginx_node_site "${domain}"
-    else
-      mv -f "$f" "${STACK_ROOT}/infra/nginx/conf.d/disabled/${domain}.conf" 2>/dev/null \
-        || rm -f "$f"
-    fi
-  done
-  shopt -u nullglob
-}
-
-quarantine_legacy_static_node_vhosts() {
-  local f domain moved=0
-  mkdir -p "${STACK_ROOT}/infra/nginx/conf.d/disabled"
-  shopt -s nullglob
-  for f in "${STACK_ROOT}"/infra/nginx/conf.d/*.conf; do
-    [[ -f "$f" ]] || continue
-    domain="$(basename "$f" .conf)"
-    [[ "${domain}" == "00-default-404" || "${domain}" == "10-panel" ]] && continue
-    is_legacy_node_vhost "$f" || continue
-    mv -f "$f" "${STACK_ROOT}/infra/nginx/conf.d/disabled/${domain}.conf"
-    moved=$((moved + 1))
-  done
-  shopt -u nullglob
-  [[ "${moved}" -gt 0 ]]
-}
-
-# Remove nginx/compose/container artifacts for domains not listed in sites.json.
+# Remove nginx / compose / container artifacts of domains no longer in sites.json.
 # --no-up: skip "compose up --remove-orphans" (panel site-delete — full up restarts dpanel → 502).
-# --docker-only: stop orphans via docker stop/rm, not "compose stop" (compose file may already be gone).
+# --docker-only: accepted for compatibility (site containers are always removed with docker rm).
 prune_orphan_site_artifacts() {
-  local skip_up=0 docker_only=0
+  local skip_up=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --no-up) skip_up=1 ;;
-      --docker-only) docker_only=1 ;;
+      --docker-only) ;;
     esac
     shift
   done
 
-  local sites_file="${STACK_ROOT}/data/panel/sites.json"
   # shellcheck source=/dev/null
   [[ -f "${STACK_ROOT}/.env" ]] && source "${STACK_ROOT}/.env"
   local panel_domain="${PANEL_DOMAIN:-}"
   ensure_python3 >/dev/null 2>&1 || return 0
 
-  export SITES_FILE="${sites_file}" PANEL_DOMAIN="${panel_domain}"
-  local registered_slugs registered_domains
-  registered_slugs="$("${PYBIN}" -c "
-import json, os, re
-path = os.environ.get('SITES_FILE', '')
-slugs = set()
-if os.path.isfile(path):
-    with open(path) as f:
-        for s in json.load(f):
-            d = (s.get('domain') or '').strip()
-            if d:
-                s = d.replace('.', '-')
-                slugs.add(re.sub(r'[^a-zA-Z0-9-]', '', s))
-print(' '.join(sorted(slugs)))
-" 2>/dev/null || true)"
-  registered_domains="$("${PYBIN}" -c "
-import json, os
-path = os.environ.get('SITES_FILE', '')
-domains = []
-if os.path.isfile(path):
-    with open(path) as f:
-        for s in json.load(f):
-            d = (s.get('domain') or '').strip()
-            if d:
-                domains.append(d)
-print(' '.join(domains))
-" 2>/dev/null || true)"
+  local registered_domains="" d _r _o _s
+  while IFS=$'\x1f' read -r d _r _o _s; do
+    [[ -n "${d}" ]] && registered_domains="${registered_domains} ${d}"
+  done < <(rt_py sites 1 2>/dev/null || true)
+  registered_domains="${registered_domains} "
 
   _is_registered_domain() {
-    local d="$1"
-    [[ " ${registered_domains} " == *" ${d} "* ]]
+    [[ "${registered_domains}" == *" $1 "* ]]
   }
 
-  _is_registered_slug() {
-    local s="$1"
-    [[ " ${registered_slugs} " == *" ${s} "* ]]
-  }
-
-  local f domain slug svc
+  local f domain slug project cid
   shopt -s nullglob
   for f in "${STACK_ROOT}"/infra/nginx/conf.d/*.conf "${STACK_ROOT}"/infra/nginx/conf.d/disabled/*.conf; do
     [[ -f "$f" ]] || continue
     domain="$(basename "$f" .conf)"
-    [[ "${domain}" == "00-default-404" || "${domain}" == "10-panel" ]] && continue
+    [[ "${domain}" == "00-default-404" || "${domain}" == "10-panel" || "${domain}" == "00-panel" ]] && continue
     [[ -n "${panel_domain}" && "${domain}" == "${panel_domain}" ]] && continue
     if ! _is_registered_domain "${domain}"; then
       rm -f "$f"
     fi
   done
 
+  # Site containers whose domain was removed (label dpanel.site).
+  while IFS=' ' read -r cid domain; do
+    [[ -n "${cid}" && -n "${domain}" ]] || continue
+    if ! _is_registered_domain "${domain}"; then
+      docker rm -f "${cid}" >/dev/null 2>&1 || true
+    fi
+  done < <(docker ps -a --filter "label=dpanel.site" --format '{{.ID}} {{.Label "dpanel.site"}}' 2>/dev/null || true)
+
+  # Leftovers of the old Node model (compose.d/node-<slug>.yml, container <project>-node-<slug>).
+  project="$(_stack_project_name)"
   for f in "${STACK_ROOT}"/compose.d/node-*.yml; do
     [[ -f "$f" ]] || continue
     slug="${f##*/node-}"
     slug="${slug%.yml}"
-    if ! _is_registered_slug "${slug}"; then
-      if [[ "${docker_only}" -eq 1 ]]; then
-        docker_stop_container_by_name "$(_node_container_name "${slug}")"
-      else
-        svc="node-${slug}"
-        stack_compose stop "${svc}" 2>/dev/null || true
-        stack_compose rm -f "${svc}" 2>/dev/null || true
-      fi
-      rm -f "$f"
-    fi
+    docker_stop_container_by_name "${project}-node-${slug}"
+    rm -f "$f"
   done
   shopt -u nullglob
 
@@ -1228,3 +905,7 @@ print(' '.join(domains))
   stack_compose up -d --remove-orphans 2>/dev/null || true
   ensure_pending_sites_offline
 }
+
+# Runtime helpers (deploy, rollback, networks, site containers).
+# shellcheck source=_runtime.sh
+source "${STACK_ROOT}/infra/scripts/_runtime.sh"

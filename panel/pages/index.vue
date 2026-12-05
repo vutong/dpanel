@@ -170,7 +170,7 @@ async function onCleanJobsClick() {
     updateBusy.value ||
     !import.meta.client ||
     !confirm(
-      'Clean stuck jobs now?\n\nThis will kill hung Update/Rebuild processes, remove locks, clear related logs, and mark running operations as failed.'
+      'Clean stuck jobs now?\n\nThis will kill hung Deploy/Rollback processes, remove locks, clear related logs, and mark running operations as failed.'
     )
   ) {
     return
@@ -193,7 +193,7 @@ async function onCleanJobsClick() {
     ].filter(Boolean)
     showAlert(
       bits.length
-        ? `Cleaned stuck jobs (${bits.join(', ')}). You can retry Update or Rebuild.`
+        ? `Cleaned stuck jobs (${bits.join(', ')}). You can retry Deploy.`
         : 'Locks cleared and hung processes killed. No running jobs were marked.',
       true
     )
