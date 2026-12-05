@@ -192,11 +192,14 @@ const contentEn: HelpContent = {
           title: 'Create the site',
           text: 'Create website → Runtime Node → paste the GitHub URL. Private repo: add the deploy key dpanel shows on GitHub (read-only), then Deploy.'
         },
-        { title: 'Add variables', text: 'Open the site → Env groups → group app → add your variables.' },
+        {
+          title: 'Add variables',
+          text: 'The .env at the repo root is loaded on every deploy. To override it or keep secrets out of git: open the site → Env groups → group app → add your variables.'
+        },
         { title: 'Deploy', text: 'Click Deploy and follow the log.' }
       ],
       port: 'dpanel sets HOST=0.0.0.0 and PORT=3000. Do not hard-code another port.',
-      env: 'Website → Env groups → app. Save with "Apply now" to restart on the new values (no rebuild).',
+      env: 'The repo-root .env (loaded on each Deploy, from the release commit) + Website → Env groups → app (wins over .env). Changed .env → Deploy again; changed Env groups → save with "Apply now" (no rebuild).',
       deploy: [
         'Deploy pulls the branch, builds a new image, health-checks it, then switches traffic.',
         'The site stays online while it builds. A failed build keeps the running version.',
@@ -219,7 +222,7 @@ const contentEn: HelpContent = {
         { problem: 'Build runs out of memory', fix: 'Add swap on the VPS, or build on CI and use Image.' },
         {
           problem: 'Variable is empty during build',
-          fix: 'Env groups are runtime only. Read the value at runtime (runtimeConfig), not at build time.'
+          fix: 'Env groups are runtime only (the repo .env is there at build time too unless .dockerignore drops it). Read the value at runtime (runtimeConfig), not at build time.'
         }
       ]
     },
@@ -283,7 +286,7 @@ const contentEn: HelpContent = {
         { title: 'Deploy', text: 'Click Deploy. Fix any dpanel.yml errors shown, then Deploy again.' }
       ],
       port: 'The port in dpanel.yml (services.<name>.port), on 0.0.0.0 inside the container.',
-      env: 'Env groups on the site page. Build args are not secret: they end up in the image.',
+      env: 'The repo-root .env (loaded on each Deploy) + Env groups on the site page (win over .env). Build args are not secret: they end up in the image.',
       deploy: [
         'Deploy builds a new image and starts it next to the running one.',
         'Traffic switches only after the health check passes.',
@@ -325,7 +328,7 @@ const contentEn: HelpContent = {
         { title: 'Deploy', text: 'Click Deploy. All services start before traffic switches.' }
       ],
       port: 'Each service listens on its own port on 0.0.0.0. Only the public one gets traffic.',
-      env: 'One or more env groups per service (env: [api]). Build args must not contain secrets.',
+      env: 'Services with build get the repo-root .env; add one or more env groups per service (env: [api]), groups win over .env. Build args must not contain secrets.',
       deploy: [
         'All services of a release are built, started and checked together.',
         'preSwitch hook (e.g. migrations) runs before traffic switches; failure keeps the old release.',

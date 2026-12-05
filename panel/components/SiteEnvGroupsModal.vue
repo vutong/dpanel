@@ -5,6 +5,7 @@
       <p class="muted">
         Values are stored encrypted and never shown in the list. Services choose groups in
         <code>dpanel.yml</code> (<code>services.&lt;name&gt;.env</code>; the Node runtime uses group <code>app</code>).
+        The repo <code>.env</code> is loaded on each deploy; groups override it.
         <NuxtLink to="/help/deploy#env">Help</NuxtLink>
       </p>
 

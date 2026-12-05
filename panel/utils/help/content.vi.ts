@@ -48,11 +48,14 @@ const contentVi: HelpContent = {
           title: 'Tạo site',
           text: 'Create website → Runtime Node → dán URL GitHub. Repo private: thêm deploy key dpanel hiển thị vào GitHub (chỉ đọc), rồi Deploy.'
         },
-        { title: 'Thêm biến', text: 'Mở site → Env groups → nhóm app → thêm biến.' },
+        {
+          title: 'Thêm biến',
+          text: 'File .env ở gốc repo được nạp tự động mỗi lần deploy. Cần ghi đè hoặc giữ secret ngoài git: mở site → Env groups → nhóm app → thêm biến.'
+        },
         { title: 'Deploy', text: 'Bấm Deploy và theo dõi log.' }
       ],
       port: 'dpanel đặt HOST=0.0.0.0 và PORT=3000. Không cố định cổng khác trong code.',
-      env: 'Website → Env groups → app. Lưu kèm "Apply now" để chạy lại với giá trị mới (không build lại).',
+      env: '.env ở gốc repo (nạp mỗi lần Deploy, theo commit của release) + Website → Env groups → app (thắng .env). Đổi .env thì Deploy lại; đổi Env groups thì lưu kèm "Apply now" (không build lại).',
       deploy: [
         'Deploy kéo nhánh, build image mới, kiểm tra sống, rồi mới chuyển traffic.',
         'Site vẫn chạy trong lúc build. Build lỗi thì giữ bản đang chạy.',
@@ -75,7 +78,7 @@ const contentVi: HelpContent = {
         { problem: 'Build hết RAM', fix: 'Thêm swap cho VPS, hoặc build trên CI và dùng Image.' },
         {
           problem: 'Biến rỗng lúc build',
-          fix: 'Env groups chỉ có lúc chạy. Đọc giá trị lúc chạy (runtimeConfig), không đọc lúc build.'
+          fix: 'Env groups chỉ có lúc chạy (.env của repo có cả lúc build nếu .dockerignore không loại nó). Đọc giá trị lúc chạy (runtimeConfig), không đọc lúc build.'
         }
       ]
     },
@@ -139,7 +142,7 @@ const contentVi: HelpContent = {
         { title: 'Deploy', text: 'Bấm Deploy. Sửa các lỗi dpanel.yml hiện ra rồi Deploy lại.' }
       ],
       port: 'Cổng ghi trong dpanel.yml (services.<name>.port), trên 0.0.0.0 trong container.',
-      env: 'Env groups trên trang site. Build args không bí mật: chúng nằm trong image.',
+      env: '.env ở gốc repo (nạp mỗi lần Deploy) + Env groups trên trang site (thắng .env). Build args không bí mật: chúng nằm trong image.',
       deploy: [
         'Deploy build image mới và chạy cạnh bản đang chạy.',
         'Chỉ chuyển traffic khi health check đạt.',
@@ -181,7 +184,7 @@ const contentVi: HelpContent = {
         { title: 'Deploy', text: 'Bấm Deploy. Mọi service chạy xong mới chuyển traffic.' }
       ],
       port: 'Mỗi service nghe cổng riêng trên 0.0.0.0. Chỉ service public nhận traffic.',
-      env: 'Mỗi service một hoặc nhiều env group (env: [api]). Build args không được chứa secret.',
+      env: 'Service có build nhận .env ở gốc repo; mỗi service thêm một hoặc nhiều env group (env: [api]), env group thắng .env. Build args không được chứa secret.',
       deploy: [
         'Mọi service của một release được build, chạy và kiểm tra cùng nhau.',
         'Hook preSwitch (vd migration) chạy trước khi chuyển traffic; lỗi thì giữ release cũ.',

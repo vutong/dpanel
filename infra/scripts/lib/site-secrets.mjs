@@ -2,7 +2,7 @@
 // Secret helper for infra/scripts (isolation.md §4). Same envelope as
 // panel/server/utils/runtime/secrets.ts — keep both in sync.
 //
-//   compose-env <domain> <release> <color> <out.json>   compose override with env group values (0600)
+//   compose-env <domain> <release> <color> <out.json>   compose override: repo .env snapshot + env groups (0600)
 //   registry-token <domain>                             print the registry token (pipe to docker login)
 //   deploy-key <domain> <out>                           write the site's SSH deploy private key (0600)
 //   migrate                                             encrypt plain data/panel/site-env/*/*.env
@@ -17,6 +17,8 @@ const DOMAIN_RE = /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$/
 const RELEASE_RE = /^\d{8}-\d{6}-[a-z0-9]{1,7}$/
 const GROUP_RE = /^[a-z][a-z0-9-]{0,30}$/
 const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/
+// Repo .env keeps dotenv names as written (lowercase allowed) — same as panel dotenv.ts.
+const DOTENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 function die(msg) {
   process.stderr.write(`[dpanel] ERROR: ${msg}\n`)
@@ -104,6 +106,14 @@ function writeAtomic(path, text, mode) {
   renameSync(tmp, path)
 }
 
+/** Repo .env snapshot stored in the plan by the panel (deploy.ts snapshotRepoDotenv). */
+function readDotenvSnapshot(envelope, key) {
+  const parsed = JSON.parse(decrypt(envelope, key))
+  const out = {}
+  for (const [k, v] of Object.entries(parsed)) if (DOTENV_NAME_RE.test(k) && typeof v === 'string') out[k] = v
+  return out
+}
+
 function composeEnv(domain, release, colorArg, out) {
   if (!DOMAIN_RE.test(domain) || !RELEASE_RE.test(release)) die('invalid domain or release')
   const planFile = join(STACK_ROOT, 'data', 'panel', 'site-runtime', fileSlug(domain), 'plans', `${release}.json`)
@@ -112,9 +122,13 @@ function composeEnv(domain, release, colorArg, out) {
   if (color !== 'blue' && color !== 'green') die('invalid color')
   const services = {}
   const groupsUsed = (plan.services || []).flatMap((s) => s.envGroups || [])
-  const key = groupsUsed.length ? secretsKey() : null
+  const usesDotenv = typeof plan.dotenv === 'string' && (plan.services || []).some((s) => s.repoEnv === true)
+  const key = groupsUsed.length || usesDotenv ? secretsKey() : null
+  const dotenv = usesDotenv ? readDotenvSnapshot(plan.dotenv, key) : {}
   for (const s of plan.services || []) {
-    const env = {}
+    // Order (isolation.md §4.1): repo .env < env groups < preset environment — like dotenv,
+    // where variables set by the host win over the file.
+    const env = s.repoEnv === true ? { ...dotenv } : {}
     for (const g of s.envGroups || []) {
       if (!GROUP_RE.test(g)) die('invalid group name in plan')
       Object.assign(env, readGroup(domain, g, key))

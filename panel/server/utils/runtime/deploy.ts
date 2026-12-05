@@ -19,10 +19,12 @@ import {
 } from '../stack'
 import { ensureGroups } from './env-groups'
 import { ensureDeployKey } from './deploy-key'
+import { DOTENV_MAX_BYTES, parseDotenv } from './dotenv'
 import { parseManifest, MANIFEST_MAX_BYTES } from './manifest'
 import { otherColor, releaseId, RELEASE_ID_RE, fileSlug } from './names'
 import { makeRepoPathChecker, nodePresetPlan, phpPresetPlan, planFromManifest, type PlanInput } from './plan'
 import { splitResources } from './resources'
+import { encryptString, secretsKeyFromEnv } from './secrets'
 import {
   clearPendingDeploy,
   planPath,
@@ -130,6 +132,36 @@ function readManifestText(appDir: string): { text: string } | { error: string } 
   return { text: readFileSync(path, 'utf8') }
 }
 
+type RepoDotenv = { envelope: string | null; count: number; skippedLines: number[] } | { error: string }
+
+/**
+ * Repo `.env` → encrypted snapshot for the plan (isolation.md §4.1), so rollback / apply use the
+ * values of the release's own commit. Only for plans with a service built from the repo.
+ * A symlink is refused: it could point at a file outside the repo (e.g. the stack .env).
+ */
+function snapshotRepoDotenv(appDir: string, plan: Plan): RepoDotenv {
+  const none = { envelope: null, count: 0, skippedLines: [] }
+  if (!plan.services.some((s) => s.repoEnv)) return none
+  const path = join(appDir, '.env')
+  let st
+  try {
+    st = lstatSync(path)
+  } catch {
+    return none
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return { error: '.env must be a regular file (not a symlink)' }
+  if (st.size > DOTENV_MAX_BYTES) return { error: '.env is larger than 64 KB' }
+  const parsed = parseDotenv(readFileSync(path, 'utf8'))
+  if (!parsed.ok) return { error: parsed.error }
+  const count = Object.keys(parsed.vars).length
+  if (count === 0) return { ...none, skippedLines: parsed.skippedLines }
+  return {
+    envelope: encryptString(JSON.stringify(parsed.vars), secretsKeyFromEnv()),
+    count,
+    skippedLines: parsed.skippedLines
+  }
+}
+
 async function failDeploy(domain: string, runtime: RuntimeId, message: string, errors: ManifestError[] = []): Promise<void> {
   if (errors.length) {
     const state = await readRuntimeState(domain, runtime)
@@ -230,7 +262,20 @@ async function runDeploy(domain: string, req: DeployRequest & { ref: string | nu
     }
     const plan = result.plan
 
-    const groups = [...new Set(plan.services.flatMap((s) => s.envGroups))]
+    const dotenv = snapshotRepoDotenv(appDir, plan)
+    if ('error' in dotenv) {
+      await failDeploy(domain, runtime, dotenv.error, [{ path: '.env', message: dotenv.error }])
+      return
+    }
+    plan.dotenv = dotenv.envelope
+    if (dotenv.skippedLines.length) {
+      appendSiteOpLog(domain, 'deploy', `  ! .env: skipped line(s) ${dotenv.skippedLines.join(', ')} (not KEY=value)`)
+    }
+    if (dotenv.count) {
+      appendSiteOpLog(domain, 'deploy', `Loaded ${dotenv.count} variable(s) from .env — env groups on the site page override them`)
+    }
+
+    const groups =[...new Set(plan.services.flatMap((s) => s.envGroups))]
     const created = await ensureGroups(domain, groups)
     if (created.length) appendSiteOpLog(domain, 'deploy', `Created empty env group(s): ${created.join(', ')} — add values on the site page`)
 

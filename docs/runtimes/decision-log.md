@@ -78,6 +78,12 @@ Việc nhỏ hiển nhiên (đặt tên, chia file) không ghi ở đây.
 
 ## Đã trả lời
 
+### Q8: nạp `.env` của repo
+- Tình huống: site Nuxt (wealth.winior.com) commit `.env` vào repo private và chạy đúng ở local, nhưng trên dpanel thiếu toàn bộ biến (`database_not_configured`, `google_not_configured`), vì preset Node chỉ lấy env group `app`, không đọc `apps/<domain>/.env`.
+- Các hướng: (a) giữ nguyên, người dùng dán `.env` vào env group; (b) bật nạp `.env` theo từng site trong `dpanel.yml`; (c) luôn nạp `.env` của repo cho mọi site.
+- Trả lời: (c). dpanel phải chạy được mọi dự án như ở local, không bắt dự án sửa riêng cho dpanel.
+- Đã làm theo: isolation.md §4.1. Env group vẫn thắng `.env` để ghi đè / giữ secret ngoài git.
+
 ### Q7: truy cập repo GitHub private
 - Tình huống: token GitHub chỉ dùng cho một lần deploy (không lưu), nên webhook / CI deploy repo private bị lỗi; lưu token trong trình duyệt cũng không an toàn.
 - Các hướng: (1) lưu token mã hóa trên server; (2) deploy key SSH chỉ đọc cho mỗi site, bỏ hẳn ô nhập token; (3) GitHub App.

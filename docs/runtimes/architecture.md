@@ -79,9 +79,9 @@ Trạng thái deploy của site dùng runtime mới (`docker`, `compose`, `image
 
 - Lưu ở `data/panel/site-env/<slug>/<group>.env.enc`: ngoài thư mục code, git pull không đụng tới, nginx không phục vụ được.
 - Luôn mã hóa thành `<group>.env.enc`. Chi tiết ở [isolation.md](./isolation.md).
-- `apps/<domain>/.env` kiểu cũ của Node không còn được đọc.
+- `.env` ở gốc repo được nạp cho mọi service build từ repo, ở mức ưu tiên thấp nhất (dưới nhóm biến). Chi tiết ở [isolation.md](./isolation.md) §4.1.
 - Theo runtime:
-  - Node dùng nhóm `app`.
+  - Node dùng `.env` của repo + nhóm `app`.
   - PHP vẫn đọc file cấu hình của chính app (`.env` của Laravel, `wp-config.php`) trong `apps/<domain>/`, vì đó là cách framework PHP hoạt động.
 
 ## 4. Đặt tên

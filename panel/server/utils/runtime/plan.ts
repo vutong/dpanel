@@ -131,6 +131,8 @@ export function planFromManifest(manifest: Manifest, input: PlanInput): PlanResu
     pull: manifest.runtime === 'image',
     command: s.command,
     envGroups: s.env,
+    // Built from this repo (not a registry image) → the repo .env applies, like a local run.
+    repoEnv: manifest.runtime !== 'image' && s.build !== null,
     environment: {},
     resources: split.limits[s.name] ?? { memoryMb: null, cpus: null },
     declared: { memoryMb: s.resources.memoryMb, cpus: s.resources.cpus },
@@ -186,6 +188,7 @@ export function nodePresetPlan(input: PlanInput): PlanResult {
           pull: false,
           command: null,
           envGroups: ['app'],
+          repoEnv: true,
           environment: {
             HOST: '0.0.0.0',
             PORT: '3000',
@@ -232,6 +235,8 @@ export function phpPresetPlan(input: PlanInput): PlanResult {
           pull: false,
           command: null,
           envGroups: [],
+          // The app reads its own .env from the bind-mounted folder (Laravel, WordPress).
+          repoEnv: false,
           environment: {},
           resources: split.limits.php ?? { memoryMb: null, cpus: null },
           declared: { memoryMb: null, cpus: null },

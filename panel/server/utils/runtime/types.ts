@@ -81,6 +81,11 @@ export type PlanService = {
   pull: boolean
   command: string[] | null
   envGroups: string[]
+  /**
+   * Built from the repo → gets the repo `.env` snapshot (`Plan.dotenv`) when the container starts,
+   * below env groups and `environment`. Missing in plans written before isolation.md §4.1 → false.
+   */
+  repoEnv?: boolean
   /** Fixed environment from presets only (never from dpanel.yml). */
   environment: Record<string, string>
   resources: { memoryMb: number | null; cpus: number | null }
@@ -111,6 +116,11 @@ export type Plan = {
   hooks: { preSwitch: ManifestHook[]; postDeploy: ManifestHook[] }
   cron: ManifestCron[]
   static: { build: string | null; output: string; spa: boolean } | null
+  /**
+   * Repo `.env` of this release's commit: secret envelope (secrets.ts) of JSON { NAME: value }.
+   * null when the repo has none or no service has `repoEnv`. Read by site-secrets.mjs compose-env.
+   */
+  dotenv?: string | null
   createdAt: string
 }
 

@@ -172,7 +172,7 @@ Nội dung chính thức nằm ở `panel/utils/help/content.en.ts` và `content
 - **Your repo needs:** `package.json` at the root, a `build` script, the build creates `.output/server/index.mjs`, `package-lock.json` committed.
 - **Setup:** Create website → Runtime **Node** → GitHub URL → site page → **Env groups** → group `app` → **Deploy**.
 - **Port:** dpanel sets `HOST=0.0.0.0` and `PORT=3000`.
-- **Env:** **Env groups** → `app`, tick **Apply now** to re-create the running release (no rebuild).
+- **Env:** the repo-root `.env` (loaded on each **Deploy**) + **Env groups** → `app` (wins over `.env`), tick **Apply now** to re-create the running release (no rebuild).
 - **Deploy:** build a new image, health check, switch traffic; the site stays online; **Releases** → **Rollback**.
 - **Troubleshooting:** health check failed (listen on 0.0.0.0:3000), missing `.output/server/index.mjs`, `npm ci` fails, out of memory, variable empty at build time.
 

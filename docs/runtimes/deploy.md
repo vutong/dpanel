@@ -24,7 +24,7 @@ Màu mới (`<new>`) là màu khác `activeColor`. Lần đầu dùng `blue`.
 | # | Bước | Ai làm | Lỗi thì |
 |---|---|---|---|
 | 1 | Lấy code: `git fetch` + `checkout --force --detach` commit của nhánh đã chọn (runtime `image` không có repo: bỏ qua). Site không có GitHub thì dùng file trong `apps/<domain>/` | Panel gọi `site-git-sync.sh` (repo public: HTTPS; private: deploy key của site, §1) | Dừng |
-| 2 | Đọc `dpanel.yml`, kiểm tra, ghi `plans/<release>.json`, ghi release `building` | Panel (`panel/server/utils/runtime/`) | Dừng, trả danh sách lỗi |
+| 2 | Đọc `dpanel.yml`, kiểm tra, đọc `.env` của repo (mã hóa vào plan, [isolation.md](./isolation.md) §4.1), ghi `plans/<release>.json`, ghi release `building` | Panel (`panel/server/utils/runtime/`) | Dừng, trả danh sách lỗi |
 | 3 | Build image từng service (`docker build -t dpsite/<slug>-<svc>:<release>`), hoặc pull image với tag yêu cầu | `site-deploy.sh` | Release `failed`, dừng |
 | 4 | Ghi `compose.d/sites/<slug>.yml` (JSON) cho màu mới. Script tạo network `dpsite-<slug>-<new>` (compose khai báo `external`), nối nginx vào, ghi override biến môi trường tạm, rồi `docker compose -p dpsite-<slug> up -d --no-build --pull never` các service màu mới. Runtime `static`: chép `static.output` vào `apps/<domain>/.releases/<release>`, không có container | `site-deploy.sh` | Dừng container màu mới, release `failed` |
 | 5 | Health check service công khai (và service có `health`) | `site-deploy.sh` | Như trên, kèm 60 dòng log cuối của container |

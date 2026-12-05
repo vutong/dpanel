@@ -72,6 +72,20 @@ type ApiKeyRecord = {
   - Không bao giờ ghi giá trị vào log deploy.
 - **Build arg:** không nhận giá trị từ nhóm biến, vì giá trị sẽ nằm trong lớp của image. Ghi rõ trong Help.
 
+### 4.1. `.env` của repo (luôn nạp)
+
+Mục tiêu: dự án chạy trên dpanel giống như chạy local, không phải sửa gì cho riêng dpanel (decision-log Q8).
+
+- **Áp dụng cho:** service build từ repo (`PlanService.repoEnv`): preset Node và service có `build` trong `dpanel.yml` (runtime `docker`, `compose`). Không áp dụng cho runtime `image` (không build từ repo) và PHP (app tự đọc `.env` trong thư mục bind mount). Static build trong thư mục repo nên công cụ build tự thấy `.env`.
+- **Đọc lúc deploy (bước 2, panel):** `snapshotRepoDotenv` trong `panel/server/utils/runtime/deploy.ts` đọc `apps/<domain>/.env` của commit vừa checkout.
+  - Phải là file thường: symlink bị từ chối (có thể trỏ ra ngoài repo, ví dụ `/opt/stack/.env`); tối đa 64 KB và 500 biến. Vi phạm thì deploy dừng, release đang chạy giữ nguyên.
+  - Cú pháp dotenv (`panel/server/utils/runtime/dotenv.ts`): `export`, comment, nháy đơn / kép, nhiều dòng, `${VAR}` trong cùng file. Dòng không phải `KEY=value` bị bỏ qua và ghi số dòng vào log deploy (không ghi giá trị).
+  - Lưu trong plan (`Plan.dotenv`) dưới dạng secret envelope (AES-256-GCM, `DPANEL_SECRETS_KEY`) của JSON `{ NAME: value }`. Rollback và Apply dùng đúng `.env` của commit release đó.
+- **Đưa vào container:** `site-secrets.mjs compose-env` giải mã và gộp theo thứ tự **`.env` của repo < env group < biến preset** (`HOST`, `PORT`…), giống dotenv: biến do môi trường đặt thắng file. Env group dùng để ghi đè hoặc giữ secret ngoài git.
+- **Lúc build:** `.env` nằm trong build context như mọi file khác của repo (trừ khi `.dockerignore` của dự án loại nó), nên `nuxt build`/`vite build` tự đọc như ở local.
+- **Đổi `.env`:** phải Deploy lại (Apply không đọc lại repo).
+- **Đánh đổi đã chấp nhận:** `.env` nằm trong git và trong lớp image; panel không ghi sự kiện "reveal" cho các giá trị này. Dự án cần giấu secret khỏi git thì để trống trong `.env` và đặt trong env group.
+
 ## 5. Giới hạn tài nguyên
 
 - `site-resources/<slug>.json` hiện có là mức trần của **cả site**.
