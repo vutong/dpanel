@@ -100,7 +100,7 @@ Khi một tài liệu khác trong thư mục này còn ghi "cần chốt" hoặc
 - Hook `preSwitch` và `postDeploy`.
 - Nhiều nhóm biến.
 - Kiểm tra "đúng một `public`".
-- Help trang Compose, dùng ví dụ Winior Platform.
+- Help trang Compose, dùng ví dụ app.example.com (API + web).
 
 ### Giai đoạn 3: Cách ly
 
@@ -225,10 +225,10 @@ Viết vào khung chat, ngắn gọn:
    1. xóa site cũ;
    2. `dpanel update`;
    3. tạo key theo site;
-   4. deploy Winior (`compose`);
+   4. deploy app.example.com (`compose`);
    5. thử sai cổng, rollback, webhook, suspend, delete, restore;
    6. tạo site PHP và Node mới.
 6. Việc người dùng phải làm thủ công:
-   - tạo lại API key cho các app (Winior);
+   - tạo lại API key cho các app (ví dụ app.example.com);
    - lưu `DPANEL_SECRETS_KEY`;
    - xóa site cũ trước khi update.

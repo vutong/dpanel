@@ -64,7 +64,7 @@ Trạng thái deploy của site dùng runtime mới (`docker`, `compose`, `image
       "color": "blue",
       "status": "active",
       "createdAt": "2026-12-04T15:30:00Z",
-      "images": { "api": "dpsite/app-winior-com-api:20261204-153000-a1b2c3d" },
+      "images": { "api": "dpsite/app-example-com-api:20261204-153000-a1b2c3d" },
       "plan": "plans/20261204-153000-a1b2c3d.json"
     }
   ]
@@ -88,14 +88,14 @@ Trạng thái deploy của site dùng runtime mới (`docker`, `compose`, `image
 
 `<slug>` theo quy ước hiện có: domain đổi `.` thành `-` (hàm `site_slug` trong `_helpers.sh`, `domainSlug` trong panel).
 
-| Thành phần | Tên | Ví dụ với `app.winior.com` |
+| Thành phần | Tên | Ví dụ với `app.example.com` |
 |---|---|---|
-| Compose project của site | `dpsite-<slug>` | `dpsite-app-winior-com` |
-| File compose sinh ra | `compose.d/sites/<slug>.yml` | `compose.d/sites/app-winior-com.yml` |
-| Container | `dpsite-<slug>-<service>-<color>` | `dpsite-app-winior-com-api-blue` |
-| Image | `dpsite/<slug>-<service>:<release>` | `dpsite/app-winior-com-api:20261204-153000-a1b2c3d` |
-| Network của release | `dpsite-<slug>-<color>` | `dpsite-app-winior-com-blue` |
-| Volume | `data/sites/<slug>/volumes/<name>` | `data/sites/app-winior-com/volumes/uploads` |
+| Compose project của site | `dpsite-<slug>` | `dpsite-app-example-com` |
+| File compose sinh ra | `compose.d/sites/<slug>.yml` | `compose.d/sites/app-example-com.yml` |
+| Container | `dpsite-<slug>-<service>-<color>` | `dpsite-app-example-com-api-blue` |
+| Image | `dpsite/<slug>-<service>:<release>` | `dpsite/app-example-com-api:20261204-153000-a1b2c3d` |
+| Network của release | `dpsite-<slug>-<color>` | `dpsite-app-example-com-blue` |
+| Volume | `data/sites/<slug>/volumes/<name>` | `data/sites/app-example-com/volumes/uploads` |
 | Log deploy | `logs/sites/<slug>/deploy-<release>.log` | |
 
 - `<color>` là `blue` hoặc `green`, luân phiên mỗi lần deploy. Xem [deploy.md](./deploy.md).

@@ -120,7 +120,7 @@ export function pruneReleases(releases: ReleaseRecord[], keepPrevious = KEEP_PRE
 // ——— settings.json ———
 
 export function defaultSettings(): RuntimeSettings {
-  return { allowInternalApi: false, databaseAccess: false, webhook: null, registry: null }
+  return { allowInternalApi: false, databaseAccess: false, webhook: null, registry: null, deployKey: null }
 }
 
 export async function readRuntimeSettings(domain: string): Promise<RuntimeSettings> {

@@ -48,7 +48,7 @@ type ApiKeyRecord = {
   - Trang **Settings → API Keys**: thêm cột Site. Ô chọn site là bắt buộc khi tạo key.
   - Trên trang site có nút "Create site key". Nút này tạo key gắn site và hiện đoạn env để dán vào nhóm biến.
 - **Xóa site** (purge) thì xóa các key gắn với site đó.
-- **Tài liệu:** cập nhật `docs/api-keys.md` và mục API Keys trong `README.md`. Ghi rõ các app đang dùng key cũ (ví dụ Winior Platform) phải tạo key mới sau khi cập nhật.
+- **Tài liệu:** cập nhật `docs/api-keys.md` và mục API Keys trong `README.md`. Ghi rõ các app đang dùng key cũ (ví dụ app.example.com) phải tạo key mới sau khi cập nhật.
 
 ## 4. Nhóm biến môi trường và secret
 

@@ -4,6 +4,7 @@
 //
 //   compose-env <domain> <release> <color> <out.json>   compose override with env group values (0600)
 //   registry-token <domain>                             print the registry token (pipe to docker login)
+//   deploy-key <domain> <out>                           write the site's SSH deploy private key (0600)
 //   migrate                                             encrypt plain data/panel/site-env/*/*.env
 //
 // Never prints env values except registry-token (stdout, meant for a pipe).
@@ -137,6 +138,21 @@ function registryToken(domain) {
   process.stdout.write(decrypt(settings.registry.token, secretsKey()))
 }
 
+function deployKey(domain, out) {
+  if (!DOMAIN_RE.test(domain)) die('invalid domain')
+  const path = join(STACK_ROOT, 'data', 'panel', 'site-runtime', fileSlug(domain), 'settings.json')
+  let settings = {}
+  try {
+    settings = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    die('no deploy key for this site')
+  }
+  if (!settings.deployKey || !settings.deployKey.privateKey) die('no deploy key for this site')
+  let pem = decrypt(settings.deployKey.privateKey, secretsKey())
+  if (!pem.endsWith('\n')) pem += '\n'
+  writeAtomic(out, pem, 0o600)
+}
+
 function migrate() {
   const root = join(STACK_ROOT, 'data', 'panel', 'site-env')
   if (!existsSync(root)) {
@@ -170,8 +186,9 @@ const [cmd, ...args] = process.argv.slice(2)
 try {
   if (cmd === 'compose-env' && args.length === 4) composeEnv(args[0], args[1], args[2], args[3])
   else if (cmd === 'registry-token' && args.length === 1) registryToken(args[0])
+  else if (cmd === 'deploy-key' && args.length === 2) deployKey(args[0], args[1])
   else if (cmd === 'migrate') migrate()
-  else die('usage: site-secrets.mjs compose-env <domain> <release> <color> <out> | registry-token <domain> | migrate')
+  else die('usage: site-secrets.mjs compose-env <domain> <release> <color> <out> | registry-token <domain> | deploy-key <domain> <out> | migrate')
 } catch (e) {
   die(e instanceof Error ? e.message : 'failed')
 }

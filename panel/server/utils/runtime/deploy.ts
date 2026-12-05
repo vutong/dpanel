@@ -18,6 +18,7 @@ import {
   writeSiteOpStatus
 } from '../stack'
 import { ensureGroups } from './env-groups'
+import { ensureDeployKey } from './deploy-key'
 import { parseManifest, MANIFEST_MAX_BYTES } from './manifest'
 import { otherColor, releaseId, RELEASE_ID_RE, fileSlug } from './names'
 import { makeRepoPathChecker, nodePresetPlan, phpPresetPlan, planFromManifest, type PlanInput } from './plan'
@@ -49,8 +50,6 @@ export type DeployRequest = {
   ref?: string | null
   tag?: string | null
   source: DeploySource
-  /** Private repo token from the panel form — env only, never stored or logged. */
-  githubToken?: string
 }
 
 export type DeployRequestResult = { accepted: true; queued: boolean; op: 'deploy' }
@@ -98,7 +97,7 @@ export async function requestDeploy(domain: string, req: DeployRequest): Promise
     await writePendingDeploy(domain, { ref, tag, source: req.source, requestedAt: new Date().toISOString() })
     return { accepted: true, queued: true, op: 'deploy' }
   }
-  void runDeploy(domain, { ref, tag, source: req.source, githubToken: req.githubToken })
+  void runDeploy(domain, { ref, tag, source: req.source })
   return { accepted: true, queued: false, op: 'deploy' }
 }
 
@@ -155,8 +154,16 @@ async function runDeploy(domain: string, req: DeployRequest & { ref: string | nu
     // Step 1 — code. Image runtime still pulls the repo when one is configured (dpanel.yml lives there).
     if (site.githubUrl) {
       writeSiteOpStatus(domain, 'deploy', 'running', 'Fetching code…')
+      // Private repos are read with the site's deploy key (made here for sites created before keys).
+      try {
+        const { record, created } = await ensureDeployKey(domain)
+        if (created) {
+          appendSiteOpLog(domain, 'deploy', `Created a deploy key (${record.fingerprint}) — for a private repository add it on GitHub: site → Integrations → Deploy key`)
+        }
+      } catch (e: unknown) {
+        appendSiteOpLog(domain, 'deploy', `Deploy key not available (${e instanceof Error ? e.message : 'error'}) — public repositories still work`)
+      }
       const env: Record<string, string> = {}
-      if (req.githubToken) env.GITHUB_TOKEN = req.githubToken
       if (site.branch) env.DPANEL_GIT_BRANCH = site.branch
       const code = await runScriptToLog('site-git-sync.sh', [domain, req.ref || ''], logPath, env)
       if (code !== 0) {

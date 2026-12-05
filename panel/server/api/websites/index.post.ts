@@ -4,12 +4,15 @@ import { isDomainAvailable } from '../../utils/domain-occupancy'
 import { normalizeBranch, normalizeGithubUrl, normalizeSiteDomain } from '../../utils/sites'
 import { parseScriptJson, runScript, scriptErrorMessage } from '../../utils/stack'
 import { requestDeploy } from '../../utils/runtime/deploy'
+import { createDeployKey, deployKeyAddUrl, githubRepoVisibility, publicDeployKeyView } from '../../utils/runtime/deploy-key'
 import { getRuntimeInfo } from '../../../utils/runtimes'
 
 /**
- * Create a website (any available runtime). Body { domain, runtime, githubUrl?, branch?, githubToken?, deploy? }.
+ * Create a website (any available runtime). Body { domain, runtime, githubUrl?, branch?, deploy? }.
  * site-create.sh registers the site, writes an empty runtime state and a "not deployed yet" vhost.
- * With a repository (or for PHP) the first deploy starts right away (op "deploy", 202-style answer).
+ * With a repository dpanel makes the site's read-only SSH deploy key. A public repository (or PHP
+ * without a repository) deploys right away (op "deploy"). A private repository answers
+ * needsDeployKey + the public key: the admin adds it on GitHub, then clicks Deploy.
  */
 export default defineEventHandler(async (event) => {
   requireAuth(event)
@@ -18,7 +21,6 @@ export default defineEventHandler(async (event) => {
     runtime?: string
     githubUrl?: string
     branch?: string
-    githubToken?: string
     deploy?: boolean
   }>(event).catch(() => ({}))
 
@@ -30,7 +32,6 @@ export default defineEventHandler(async (event) => {
   }
   const githubUrl = String(body?.githubUrl || '').trim() ? normalizeGithubUrl(String(body?.githubUrl)) : ''
   const branch = normalizeBranch(body?.branch)
-  const githubToken = String(body?.githubToken || '').trim()
   if (!(await isDomainAvailable(domain))) {
     throw createError({ statusCode: 409, statusMessage: 'This domain is already used by another site' })
   }
@@ -43,10 +44,23 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, statusMessage: scriptErrorMessage(e) || 'Failed to create website' })
   }
 
-  const autoDeploy = body?.deploy !== false && (githubUrl !== '' || info.id === 'php')
-  if (!autoDeploy) {
-    return { ...created, ok: true, domain, runtime: info.id, op: null }
+  let deployKey: ReturnType<typeof publicDeployKeyView> | null = null
+  let deployKeyError: string | null = null
+  let needsDeployKey = false
+  if (githubUrl) {
+    try {
+      deployKey = publicDeployKeyView(await createDeployKey(domain))
+    } catch (e: unknown) {
+      deployKeyError = e instanceof Error && e.message ? e.message : 'Could not create the deploy key'
+    }
+    needsDeployKey = (await githubRepoVisibility(githubUrl)) !== 'public'
   }
-  const result = await requestDeploy(domain, { source: 'panel', githubToken: githubToken || undefined })
-  return { ...created, ok: true, domain, runtime: info.id, ...result }
+  const keyInfo = { deployKey, deployKeyError, needsDeployKey, deployKeyAddUrl: deployKeyAddUrl(githubUrl) }
+
+  const autoDeploy = body?.deploy !== false && !needsDeployKey && (githubUrl !== '' || info.id === 'php')
+  if (!autoDeploy) {
+    return { ...created, ok: true, domain, runtime: info.id, op: null, ...keyInfo }
+  }
+  const result = await requestDeploy(domain, { source: 'panel' })
+  return { ...created, ok: true, domain, runtime: info.id, ...keyInfo, ...result }
 })

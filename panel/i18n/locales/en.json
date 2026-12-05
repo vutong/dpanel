@@ -5,7 +5,7 @@
       "choose": "Choose a runtime",
       "runtimes": "Runtimes",
       "manifest": "dpanel.yml",
-      "deploy": "Deploy & env"
+      "deploy": "Deploy"
     }
   },
   "locale": {

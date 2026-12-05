@@ -12,7 +12,28 @@
       {{ message }}
       <p v-if="!ok && failedHint" class="error-hint">{{ failedHint }}</p>
     </div>
-    <form class="card form" @submit.prevent="submit">
+    <div v-if="keyStep" class="card form key-step">
+      <h2>Add the deploy key on GitHub</h2>
+      <p class="hint">
+        <strong>{{ keyStep.domain }}</strong> was created. The repository is private (or GitHub did not answer), so
+        dpanel needs read access with this site's deploy key.
+      </p>
+      <p v-if="keyStep.error" class="alert alert-error">{{ keyStep.error }}</p>
+      <DeployKeyBox
+        v-if="keyStep.deployKey"
+        :public-key="keyStep.deployKey.publicKey"
+        :fingerprint="keyStep.deployKey.fingerprint"
+        :add-url="keyStep.addUrl"
+      />
+      <div class="key-actions">
+        <button type="button" class="btn btn-primary" :disabled="deploying || !keyStep.deployKey" @click="deployAfterKey">
+          {{ deploying ? 'Starting…' : 'I added the key — Deploy' }}
+        </button>
+        <NuxtLink class="btn btn-ghost" :to="`/websites/${encodeURIComponent(keyStep.domain)}`">Open site</NuxtLink>
+      </div>
+    </div>
+
+    <form v-else class="card form" @submit.prevent="submit">
       <div class="field">
         <label class="label" for="create-domain">Domain</label>
         <input id="create-domain" v-model="domain" class="input" placeholder="app.example.com" required />
@@ -22,10 +43,6 @@
         <label class="checkbox-label">
           <input v-model="useGithub" type="checkbox" />
           Deploy from GitHub
-        </label>
-        <label v-if="useGithub" class="checkbox-label">
-          <input v-model="saveToken" type="checkbox" />
-          Save token in this browser
         </label>
       </div>
 
@@ -44,23 +61,12 @@
           <label class="label" for="create-branch">Branch</label>
           <input id="create-branch" v-model="branch" class="input" placeholder="Empty = repository default branch" />
         </div>
-        <div class="field">
-          <label class="label" for="create-token">GitHub token (private repo)</label>
-          <input
-            id="create-token"
-            v-model="githubToken"
-            class="input"
-            type="password"
-            placeholder="ghp_... or github_pat_..."
-            autocomplete="off"
-          />
-          <p class="hint">
-            <strong>Public repo:</strong> leave empty.
-            <strong>Private repo:</strong> classic PAT with scope <code>repo</code>, or fine-grained with
-            <strong>Contents: Read</strong> on this repo. The token is used for this deploy only and never stored on
-            the server.
-          </p>
-        </div>
+        <p class="hint repo-hint">
+          <strong>Public repository:</strong> deploys right after Create.
+          <strong>Private repository:</strong> dpanel makes a read-only deploy key for this site — add it on GitHub,
+          then click Deploy. No GitHub token is needed.
+          <NuxtLink to="/help/deploy#deploy-key">Help</NuxtLink>
+        </p>
         <div class="detect-row">
           <button
             type="button"
@@ -125,18 +131,28 @@ const REASON_TEXT: Record<DetectAnswer['reason'], string> = {
 
 const domain = ref('')
 const runtime = ref('')
+type DeployKeyView = { publicKey: string; fingerprint: string; createdAt: string }
+type CreateAnswer = {
+  op: string | null
+  needsDeployKey?: boolean
+  deployKey?: DeployKeyView | null
+  deployKeyError?: string | null
+  deployKeyAddUrl?: string | null
+}
+
 const useGithub = ref(false)
-const saveToken = ref(false)
 const githubUrl = ref('')
 const branch = ref('')
-const githubToken = ref('')
+const keyStep = ref<{ domain: string; deployKey: DeployKeyView | null; addUrl: string | null; error: string | null } | null>(
+  null
+)
+const deploying = ref(false)
 const submitting = ref(false)
 const detecting = ref(false)
 const detectText = ref('')
 const message = ref('')
 const ok = ref(false)
 const failedHint = ref('')
-const gitTokenStorage = useGitHubTokenStorage()
 const createOpSession = useCreateOpSession()
 const streamOpen = ref(false)
 const streamResume = ref(false)
@@ -148,10 +164,7 @@ const selectedInfo = computed(() => getRuntimeInfo(runtime.value))
 const willDeploy = computed(() => useGithub.value || runtime.value === 'php')
 
 watch(useGithub, (v) => {
-  if (!v) {
-    saveToken.value = false
-    detectText.value = ''
-  }
+  if (!v) detectText.value = ''
 })
 
 function errorText(e: unknown, fallback: string): string {
@@ -167,8 +180,7 @@ async function detect() {
       method: 'POST',
       body: {
         githubUrl: githubUrl.value.trim(),
-        branch: branch.value.trim() || undefined,
-        githubToken: githubToken.value.trim() || undefined
+        branch: branch.value.trim() || undefined
       }
     })
     const info = getRuntimeInfo(res.runtime)
@@ -229,7 +241,6 @@ async function submit() {
   }
   const domainNorm = domain.value.trim().toLowerCase()
   const url = useGithub.value ? githubUrl.value.trim() : ''
-  const token = useGithub.value ? githubToken.value.trim() : ''
   if (useGithub.value && !url) {
     message.value = 'Repository URL is required'
     return
@@ -237,20 +248,27 @@ async function submit() {
 
   submitting.value = true
   try {
-    const res = await $fetch<{ op: string | null }>('/api/websites', {
+    const res = await $fetch<CreateAnswer>('/api/websites', {
       method: 'POST',
       body: {
         domain: domainNorm,
         runtime: runtime.value,
         githubUrl: url || undefined,
-        branch: useGithub.value ? branch.value.trim() || undefined : undefined,
-        githubToken: token || undefined
+        branch: useGithub.value ? branch.value.trim() || undefined : undefined
       }
     })
-    if (useGithub.value) gitTokenStorage.persist(domainNorm, token, saveToken.value)
 
     if (res.op === 'deploy') {
       openDeployStream(domainNorm, false)
+      return
+    }
+    if (res.needsDeployKey) {
+      keyStep.value = {
+        domain: domainNorm,
+        deployKey: res.deployKey ?? null,
+        addUrl: res.deployKeyAddUrl ?? null,
+        error: res.deployKeyError ?? null
+      }
       return
     }
     ok.value = true
@@ -259,6 +277,23 @@ async function submit() {
     message.value = errorText(e, 'Failed to create website')
   } finally {
     submitting.value = false
+  }
+}
+
+async function deployAfterKey() {
+  const step = keyStep.value
+  if (!step) return
+  deploying.value = true
+  message.value = ''
+  try {
+    await $fetch(`/api/websites/${encodeURIComponent(step.domain)}/deploy`, { method: 'POST', body: {} })
+    keyStep.value = null
+    openDeployStream(step.domain, false)
+  } catch (e: unknown) {
+    message.value = errorText(e, 'Could not start the deploy')
+    ok.value = false
+  } finally {
+    deploying.value = false
   }
 }
 
@@ -299,6 +334,11 @@ function onStreamDone(payload: { ok: boolean; message: string }) {
   margin-bottom: 1rem;
 }
 .detect-text { margin: 0; }
+.repo-hint { margin: -0.25rem 0 0.75rem; }
+.key-step { display: flex; flex-direction: column; gap: 0.75rem; }
+.key-step h2 { margin: 0; }
+.key-step .hint { margin: 0; }
+.key-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .hint {
   margin: 0.5rem 0 0;
   font-size: var(--text-xs);

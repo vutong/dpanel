@@ -41,7 +41,7 @@ export function manifestHelpAnchor(path: string | null | undefined): string {
     const field = parts[2]
     return (field && SERVICE_FIELD_ANCHORS[field]) || 'services'
   }
-  return TOP_LEVEL_ANCHORS[top] || 'security'
+  return TOP_LEVEL_ANCHORS[top] || 'structure'
 }
 
 export function manifestHelpLink(path: string | null | undefined): string {

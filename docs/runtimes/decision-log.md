@@ -78,4 +78,8 @@ Việc nhỏ hiển nhiên (đặt tên, chia file) không ghi ở đây.
 
 ## Đã trả lời
 
-Chưa có.
+### Q7: truy cập repo GitHub private
+- Tình huống: token GitHub chỉ dùng cho một lần deploy (không lưu), nên webhook / CI deploy repo private bị lỗi; lưu token trong trình duyệt cũng không an toàn.
+- Các hướng: (1) lưu token mã hóa trên server; (2) deploy key SSH chỉ đọc cho mỗi site, bỏ hẳn ô nhập token; (3) GitHub App.
+- Trả lời: (2), và bỏ việc nhập token.
+- Đã làm theo: deploy.md §1. Token cũ trong localStorage được plugin `legacy-github-token.client.ts` xóa.

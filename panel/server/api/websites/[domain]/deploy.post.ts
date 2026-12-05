@@ -4,9 +4,9 @@ import { assertSiteActive, getSite, normalizeSiteDomain, updateSiteSource } from
 import { requestDeploy } from '../../../utils/runtime/deploy'
 
 /**
- * Start a deploy from the panel (deploy.md §4). Body: { ref?, tag?, githubUrl?, branch?, githubToken? }.
- * githubUrl / branch are saved on the site first. githubToken is used for this run only (env of the
- * git script) — never stored or logged. Returns 202; progress via /operation and /log?op=deploy.
+ * Start a deploy from the panel (deploy.md §4). Body: { ref?, tag?, githubUrl?, branch? }.
+ * githubUrl / branch are saved on the site first. Private repositories are read with the site's
+ * deploy key (Integrations → Deploy key). Returns 202; progress via /operation and /log?op=deploy.
  */
 export default defineEventHandler(async (event) => {
   requireAuth(event)
@@ -16,7 +16,6 @@ export default defineEventHandler(async (event) => {
     tag?: string
     githubUrl?: string
     branch?: string
-    githubToken?: string
   }>(event).catch(() => ({}))
 
   assertSiteActive(await getSite(domain))
@@ -26,12 +25,10 @@ export default defineEventHandler(async (event) => {
   if (typeof body?.branch === 'string') source.branch = body.branch
   if (source.githubUrl !== undefined || source.branch !== undefined) await updateSiteSource(domain, source)
 
-  const token = typeof body?.githubToken === 'string' ? body.githubToken.trim() : ''
   const result = await requestDeploy(domain, {
     ref: body?.ref ?? null,
     tag: body?.tag ?? null,
-    source: 'panel',
-    githubToken: token || undefined
+    source: 'panel'
   })
   setResponseStatus(event, 202)
   return { ok: true, domain, ...result }

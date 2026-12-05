@@ -19,7 +19,7 @@ Trạng thái: **Đã triển khai giai đoạn 0–6, chưa kiểm tra** (chưa
 ## Mục tiêu
 
 1. Mọi dự án có `Dockerfile` chạy được trên dpanel mà không cần sửa dpanel.
-2. Dự án nhiều service (ví dụ Winior: Go API và Nuxt web) chạy được dưới một site.
+2. Dự án nhiều service (ví dụ app.example.com: Go API và Nuxt web) chạy được dưới một site.
 3. Deploy không làm site gián đoạn. Bản build lỗi không làm chết bản đang chạy. Có nút rollback.
 4. Site này không đọc được, không gọi được, không sửa được site khác.
 5. Site Node và PHP cũ không bị ảnh hưởng ở giai đoạn 0–5. Giai đoạn 6 làm lại Node và PHP theo mô hình mới và xóa code cũ. Người dùng xóa site cũ rồi deploy lại, không có migrate.

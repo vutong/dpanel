@@ -38,6 +38,8 @@ import { pruneReleases } from '../server/utils/runtime/state'
 import type { ReleaseRecord } from '../server/utils/runtime/types'
 import { permissionSatisfies, sanitizeKeys } from '../server/utils/api-keys'
 import { manifestHelpAnchor } from '../utils/manifestHelpAnchor'
+import { githubDeployKeyAddUrl, githubOwnerRepo } from '../utils/githubRepo'
+import { PUBLIC_KEY_RE, sshFingerprint } from '../server/utils/runtime/deploy-key'
 
 describe('names', () => {
   it('builds names from the slug', () => {
@@ -298,5 +300,24 @@ describe('manifest help anchors', () => {
     expect(manifestHelpAnchor('services')).toBe('services')
     expect(manifestHelpAnchor('cron.0.schedule')).toBe('cron')
     expect(manifestHelpAnchor('')).toBe('structure')
+  })
+})
+
+describe('deploy key helpers', () => {
+  it('reads owner/repo only from https://github.com URLs', () => {
+    expect(githubOwnerRepo('https://github.com/acme/shop')).toEqual({ owner: 'acme', repo: 'shop' })
+    expect(githubOwnerRepo('https://github.com/acme/shop.git')).toEqual({ owner: 'acme', repo: 'shop' })
+    expect(githubOwnerRepo('https://gitlab.com/acme/shop')).toBeNull()
+    expect(githubOwnerRepo('')).toBeNull()
+    expect(githubDeployKeyAddUrl('https://github.com/acme/shop')).toBe('https://github.com/acme/shop/settings/keys/new')
+    expect(githubDeployKeyAddUrl(null)).toBeNull()
+  })
+
+  it('computes the OpenSSH SHA256 fingerprint of a public key', () => {
+    // GitHub's published ed25519 host key and fingerprint.
+    const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dpanel test'
+    expect(PUBLIC_KEY_RE.test(key)).toBe(true)
+    expect(sshFingerprint(key)).toBe('SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU')
+    expect(PUBLIC_KEY_RE.test('ssh-rsa AAAA')).toBe(false)
   })
 })

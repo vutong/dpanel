@@ -9,6 +9,13 @@
 - Một site chỉ có một thao tác tại một thời điểm. Panel kiểm tra trạng thái `data/panel/site-ops/<domain>.json` (`site_op_status_write`) và tiến trình đang chạy (`pgrep site-(deploy|rollback|git-sync)…`, cộng đánh dấu trong tiến trình panel cho bước 1–2). Yêu cầu đến khi đang bận được lưu thành **một** yêu cầu chờ (`pending.json`), chạy ngay sau thao tác hiện tại. `SiteOpStreamModal` và `GET /api/websites/:domain/operation` hiện tiến trình.
 - Chạy `dpanel site-deploy` từ SSH không đi qua kiểm tra trên; đừng chạy song song với deploy từ panel.
 - Build dùng thêm một khóa chung cho toàn VPS (mỗi lần một build) để tránh hết RAM.
+- **Repo private dùng deploy key, không dùng GitHub token.** Panel không hỏi, không nhận, không lưu token GitHub.
+  - Mỗi site có một SSH key ed25519 chỉ đọc do dpanel tạo (`ssh-keygen` trong container panel), lưu ở `settings.json` → `deployKey { publicKey, privateKey (mã hóa DPANEL_SECRETS_KEY), fingerprint, createdAt }`. API chỉ trả public key + fingerprint.
+  - Tạo khi Create website có repo; site cũ chưa có key thì tạo ở lần Deploy đầu tiên. Integrations → Deploy key: xem, copy, Regenerate (ghi sự kiện bảo mật `deploy_key_generated`).
+  - Create: repo public (GitHub API trả 200 khi hỏi ẩn danh) → deploy luôn. Repo private / không trả lời → trả `needsDeployKey` + public key; admin thêm key vào GitHub → Settings → Deploy keys (tắt write access) rồi bấm Deploy.
+  - `site-git-sync.sh`: thử `git ls-remote` HTTPS không credential trước; lỗi thì `site-secrets.mjs deploy-key` giải mã key ra file tạm 0600 (xóa khi thoát), `GIT_SSH_COMMAND` với `IdentitiesOnly`, `StrictHostKeyChecking=yes` và host key GitHub ghim sẵn ở `infra/scripts/lib/github_known_hosts`. Cổng 22 bị chặn → `ssh.github.com:443`. Remote `origin` không bao giờ chứa credential.
+  - GitHub không cho một deploy key dùng cho hai repo → mỗi site một key.
+  - **Xóa site:** xóa mềm (24h) giữ key để Restore. Purge (`site-delete.sh --purge`) xóa `settings.json` (deploy key, webhook secret, registry token) và `site-env/<slug>/` **ngay**, không chờ bước chạy nền; log ghi fingerprint để admin gỡ key trên GitHub (panel không có quyền gỡ). `prune_orphan_site_artifacts` (nginx-reload, `dpanel health --fix`, cuối purge) gọi `dpanel_runtime.py prune-orphan-data`: xóa `site-runtime/<slug>*` và `site-env/<slug>/` không còn site trong `sites.json` (không làm gì nếu `sites.json` đọc lỗi). `createDeployKey` kiểm tra site còn tồn tại trước khi ghi. File key tạm (`dpanel-git.*`, `dpanel-key-*` trong /tmp) bị xóa khi chạy xong; bản sót lại do tiến trình bị kill được dọn ở lần chạy sau.
 
 ## 2. Các bước deploy
 
@@ -16,7 +23,7 @@ Màu mới (`<new>`) là màu khác `activeColor`. Lần đầu dùng `blue`.
 
 | # | Bước | Ai làm | Lỗi thì |
 |---|---|---|---|
-| 1 | Lấy code: `git fetch` + `checkout --force --detach` commit của nhánh đã chọn (runtime `image` không có repo: bỏ qua). Site không có GitHub thì dùng file trong `apps/<domain>/` | Panel gọi `site-git-sync.sh` (token chỉ qua env, không lưu) | Dừng |
+| 1 | Lấy code: `git fetch` + `checkout --force --detach` commit của nhánh đã chọn (runtime `image` không có repo: bỏ qua). Site không có GitHub thì dùng file trong `apps/<domain>/` | Panel gọi `site-git-sync.sh` (repo public: HTTPS; private: deploy key của site, §1) | Dừng |
 | 2 | Đọc `dpanel.yml`, kiểm tra, ghi `plans/<release>.json`, ghi release `building` | Panel (`panel/server/utils/runtime/`) | Dừng, trả danh sách lỗi |
 | 3 | Build image từng service (`docker build -t dpsite/<slug>-<svc>:<release>`), hoặc pull image với tag yêu cầu | `site-deploy.sh` | Release `failed`, dừng |
 | 4 | Ghi `compose.d/sites/<slug>.yml` (JSON) cho màu mới. Script tạo network `dpsite-<slug>-<new>` (compose khai báo `external`), nối nginx vào, ghi override biến môi trường tạm, rồi `docker compose -p dpsite-<slug> up -d --no-build --pull never` các service màu mới. Runtime `static`: chép `static.output` vào `apps/<domain>/.releases/<release>`, không có container | `site-deploy.sh` | Dừng container màu mới, release `failed` |
@@ -86,9 +93,10 @@ Session đăng nhập trừ khi ghi khác.
 | Endpoint | Nhiệm vụ |
 |---|---|
 | `GET /api/websites/:domain/runtime` | Manifest đã chuẩn hóa, danh sách service, release đang chạy, các release `previous`, lỗi kiểm tra gần nhất |
-| `POST /api/websites` | Tạo site. Body `{ domain, runtime, githubUrl?, branch?, githubToken?, deploy? }`. Có repo (hoặc PHP) thì deploy lần đầu luôn, trả `op: "deploy"` |
-| `POST /api/websites/detect` | Gợi ý runtime từ repo GitHub. Body `{ githubUrl, branch?, githubToken? }` |
-| `POST /api/websites/:domain/deploy` | Bắt đầu deploy. Body `{ ref?, tag?, githubUrl?, branch?, githubToken? }`. Trả `202`, `{ queued }` |
+| `POST /api/websites` | Tạo site. Body `{ domain, runtime, githubUrl?, branch?, deploy? }`. Có repo thì tạo deploy key. Repo public (hoặc PHP không repo) thì deploy lần đầu luôn, trả `op: "deploy"`; repo private trả `op: null`, `needsDeployKey: true`, `deployKey { publicKey, fingerprint }`, `deployKeyAddUrl` |
+| `POST /api/websites/detect` | Gợi ý runtime từ repo GitHub. Body `{ githubUrl, branch? }`. Chỉ đọc được repo public (GitHub API ẩn danh); repo private trả 404 → chọn runtime tay |
+| `POST /api/websites/:domain/deploy` | Bắt đầu deploy. Body `{ ref?, tag?, githubUrl?, branch? }`. Trả `202`, `{ queued }` |
+| `POST /api/websites/:domain/deploy-key` | Tạo mới / thay deploy key của site. Trả `deployKey { publicKey, fingerprint, createdAt }`, `addUrl` (không bao giờ trả private key) |
 | `POST /api/websites/:domain/rollback` | Body `{ releaseId }`. Trả `op: "rollback"` |
 | `POST /api/websites/:domain/apply` | Tạo lại release đang chạy với nhóm biến và giới hạn hiện tại (không build) |
 | `GET /api/websites/:domain/env-groups` | Tên nhóm và tên biến (không có giá trị) |

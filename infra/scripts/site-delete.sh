@@ -197,6 +197,33 @@ PY
   fi
 fi
 
+# Secrets go now, not in the background step (a panel restart could stop that one half-way):
+# settings.json holds the encrypted SSH deploy key, webhook secret and registry token.
+settings_json="${STACK_ROOT}/data/panel/site-runtime/${SLUG}/settings.json"
+if [[ -f "${settings_json}" ]]; then
+  key_fp="$("${PYBIN}" -c '
+import json, sys
+try:
+    k = (json.load(open(sys.argv[1])) or {}).get("deployKey") or {}
+    print(k.get("fingerprint") or "")
+except Exception:
+    print("")
+' "${settings_json}" 2>/dev/null || true)"
+  rm -f "${settings_json}"
+  REMOVED+=("site-settings:${SLUG}")
+  log "Removed site secrets (deploy key, webhook, registry login) of ${DOMAIN}"
+  if [[ -n "${key_fp}" ]]; then
+    REMOVED+=("deploy-key:${key_fp}")
+    log "Deploy key ${key_fp} deleted on the server — also remove it on GitHub (repository → Settings → Deploy keys)"
+  fi
+fi
+env_dir="${STACK_ROOT}/data/panel/site-env/${SLUG}"
+if [[ -d "${env_dir}" ]]; then
+  rm -rf "${env_dir}"
+  REMOVED+=("site-env:${SLUG}")
+  log "Removed env groups of ${DOMAIN}"
+fi
+
 routing_json="${STACK_ROOT}/data/panel/site-routing/${SLUG}.json"
 if [[ -f "${routing_json}" ]]; then
   rm -f "${routing_json}"

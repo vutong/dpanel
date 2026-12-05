@@ -217,6 +217,7 @@ dpanel/
 - Site PHP: nginx → php-fpm riêng của site (`dpsite-<ns>-php`, bind mount `apps/<domain>`), root `apps/<domain>/public`. Không còn service `php-fpm` dùng chung.
 - Site Node: build image từ `infra/docker/presets/node`, nhóm biến `app` (không đọc `apps/<domain>/.env`).
 - `dpanel.yml` trong repo người dùng là dữ liệu **không tin cậy**: panel kiểm tra (`server/utils/runtime/manifest.ts`) rồi tự sinh compose; không bao giờ chạy `docker-compose.yml` của người dùng.
+- **Repo GitHub private:** deploy key SSH chỉ đọc cho mỗi site (`settings.json` → `deployKey`, private key mã hóa), không bao giờ nhập / lưu GitHub token. Repo public đi HTTPS không credential. Host key GitHub ghim ở `infra/scripts/lib/github_known_hosts`. Chi tiết: `docs/runtimes/deploy.md` §1.
 - Biến môi trường của site: env group mã hóa trong `data/panel/site-env/<slug>/`; khóa `DPANEL_SECRETS_KEY` trong `.env` (mất khóa = mất secret).
 - **Upload:** không có `data/uploads/` — mỗi site tự quản trong `apps/<domain>/` (WordPress: `wp-content/uploads`, Laravel: `storage/app/public`). Runtime có build (node, docker, compose, image) chạy từ image: file app ghi trong container mất ở lần deploy sau — cần giữ thì khai báo `volumes` trong `dpanel.yml` (`data/sites/<slug>/volumes/`). Xem decision-log Q6.
 - Mật khẩu nhạy cảm chỉ trong `.env` và `data/panel/auth.json`.

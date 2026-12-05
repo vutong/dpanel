@@ -14,38 +14,7 @@ services:
     env: [app]`
 }
 
-export const CODE_DOCKER_NEXT: HelpCode = {
-  lang: 'yaml',
-  code: `version: 1
-runtime: docker
-services:
-  web:
-    build: { dockerfile: Dockerfile }   # next.config: output: 'standalone'
-    port: 3000
-    public: true
-    env: [web]`
-}
-
-export const CODE_NEXT_DOCKERFILE: HelpCode = {
-  lang: 'dockerfile',
-  code: `FROM node:22-alpine AS build
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
-
-FROM node:22-alpine
-WORKDIR /app
-ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
-COPY --from=build /app/.next/standalone ./
-COPY --from=build /app/.next/static ./.next/static
-COPY --from=build /app/public ./public
-EXPOSE 3000
-CMD ["node", "server.js"]`
-}
-
-export const CODE_COMPOSE_WINIOR: HelpCode = {
+export const CODE_COMPOSE_API_WEB: HelpCode = {
   lang: 'yaml',
   code: `version: 1
 runtime: compose
@@ -67,7 +36,7 @@ services:
 hooks:
   postDeploy:
     - service: api
-      run: ["/app/bin/dpanelsync"]`
+      run: ["/app/bin/sync-domains"]`
 }
 
 export const CODE_IMAGE_MANIFEST: HelpCode = {
@@ -189,14 +158,6 @@ DPANEL_API_KEY=dpk_...
 DPANEL_API_SECRET=...`
 }
 
-export const CODE_SSH_REDEPLOY: HelpCode = {
-  lang: 'bash',
-  code: `# Re-run a release that already has a plan (no dpanel.yml re-check):
-sudo bash /opt/stack/infra/scripts/site-deploy.sh app.example.com <release-id>
-# Roll back to an older release:
-sudo bash /opt/stack/infra/scripts/site-rollback.sh app.example.com <release-id>`
-}
-
 const contentEn: HelpContent = {
   chooser: [
     { project: 'Nuxt app (build creates .output/server/index.mjs)', runtime: 'node' },
@@ -229,7 +190,7 @@ const contentEn: HelpContent = {
       setup: [
         {
           title: 'Create the site',
-          text: 'Create website → Runtime Node → paste the GitHub URL. Private repo: add a token.'
+          text: 'Create website → Runtime Node → paste the GitHub URL. Private repo: add the deploy key dpanel shows on GitHub (read-only), then Deploy.'
         },
         { title: 'Add variables', text: 'Open the site → Env groups → group app → add your variables.' },
         { title: 'Deploy', text: 'Click Deploy and follow the log.' }
@@ -242,6 +203,10 @@ const contentEn: HelpContent = {
         'Older versions are listed under Releases with a Rollback button.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Private repo: add the deploy key on GitHub. See Help → Deploy → Private repository.'
+        },
         {
           problem: 'Health check failed',
           fix: 'App must listen on 0.0.0.0:3000. Read HOST and PORT from env.'
@@ -285,6 +250,10 @@ const contentEn: HelpContent = {
         'Files you upload with File manager are live immediately.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Private repo: add the deploy key on GitHub. See Help → Deploy → Private repository.'
+        },
         { problem: '404 on every page', fix: 'Files are not inside public/.' },
         { problem: '403 / cannot write uploads', fix: 'Use Fix permissions on the site page.' },
         {
@@ -310,8 +279,6 @@ const contentEn: HelpContent = {
       ],
       setup: [
         { title: 'Add dpanel.yml', text: 'Minimal example for a Go API:', code: CODE_DOCKER_GO },
-        { title: 'Next.js example', text: 'Use output: standalone, then:', code: CODE_DOCKER_NEXT },
-        { title: 'Next.js Dockerfile', code: CODE_NEXT_DOCKERFILE },
         { title: 'Add variables', text: 'Site page → Env groups → add the groups listed in env: [...].' },
         { title: 'Deploy', text: 'Click Deploy. Fix any dpanel.yml errors shown, then Deploy again.' }
       ],
@@ -323,6 +290,10 @@ const contentEn: HelpContent = {
         'Rollback re-runs an older image without rebuilding.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Private repo: add the deploy key on GitHub. See Help → Deploy → Private repository.'
+        },
         {
           problem: 'Health check failed',
           fix: 'Wrong port, app listens on 127.0.0.1, or health.path returns an error.'
@@ -337,21 +308,19 @@ const contentEn: HelpContent = {
       summary: 'Several services from one repo; one is public, the others are internal.',
       useFor: ['API + web front end, background workers, internal services.'],
       notFor: [
-        'Your own docker-compose.yml is never run. dpanel builds the stack from dpanel.yml.',
         'One service only → use Docker.'
       ],
       repoNeeds: [
         'One Dockerfile per service (or one with build.target stages).',
-        'dpanel.yml with runtime: compose and up to 6 services.',
+        'dpanel.yml with runtime: compose and up to 6 services. Your own docker-compose.yml is never run.',
         'Exactly one service with public: true.'
       ],
       setup: [
-        { title: 'Example: API + web', text: 'Services call each other by name: http://api:3000.', code: CODE_COMPOSE_WINIOR },
+        { title: 'Example: API + web', text: 'Services call each other by name: http://api:3000.', code: CODE_COMPOSE_API_WEB },
         { title: 'Env groups', text: 'Create one group per service (api, web) on the site page.' },
         {
           title: 'Calling dpanel',
-          text: 'Admin enables Internal API (site page → Integrations), then create a site key and paste it into a group.',
-          code: CODE_SITE_KEY_ENV
+          text: 'Site page → Integrations: turn on Internal API and create a site key. See Help → Deploy → Site API keys.'
         },
         { title: 'Deploy', text: 'Click Deploy. All services start before traffic switches.' }
       ],
@@ -363,6 +332,10 @@ const contentEn: HelpContent = {
         'postDeploy hook runs after the switch; failure is only a warning.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Private repo: add the deploy key on GitHub. See Help → Deploy → Private repository.'
+        },
         { problem: '"exactly one public service"', fix: 'Set public: true on one service only.' },
         { problem: 'web cannot reach api', fix: 'Use the service name and its port: http://api:3000.' },
         { problem: 'Cannot reach MariaDB', fix: 'Admin turns on Database access; host is mariadb.' },
@@ -382,7 +355,7 @@ const contentEn: HelpContent = {
       setup: [
         { title: 'dpanel.yml', code: CODE_IMAGE_MANIFEST },
         {
-          title: 'Deploy key',
+          title: 'CI key',
           text: 'Site page → Integrations → Site API key → permission Deploy. Save key and secret as CI secrets.'
         },
         { title: 'GitHub Actions', text: 'Build, push to GHCR, then call dpanel:', code: CODE_GITHUB_ACTIONS },
@@ -423,10 +396,13 @@ const contentEn: HelpContent = {
       env: 'No runtime env. Build-time values must be in the repo (they end up in public files).',
       deploy: [
         'spa: true sends unknown URLs to index.html (client-side routing).',
-        'Symlinks in the output are not served.',
         'Rollback switches back to an older release folder.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Private repo: add the deploy key on GitHub. See Help → Deploy → Private repository.'
+        },
         { problem: '404 on page refresh', fix: 'Set spa: true for client-side routing.' },
         { problem: 'Blank page / wrong folder', fix: 'Check static.output (e.g. dist).' },
         { problem: 'Build fails', fix: 'Commit the lock file; the build runs with Node 22.' }
@@ -490,7 +466,7 @@ const contentEn: HelpContent = {
         id: 'services-build',
         title: 'build',
         list: [
-          'context and dockerfile must stay inside the repo: no absolute paths, no .., no symlinks out.',
+          'context and dockerfile must be inside the repo.',
           'build.args end up in the image. Never put secrets there.'
         ]
       },
@@ -516,8 +492,7 @@ const contentEn: HelpContent = {
         title: 'health',
         list: [
           'With health.path: dpanel expects 2xx or 3xx.',
-          'Without it: any HTTP answer on the port is enough.',
-          'dpanel retries every 2 s until health.timeout.'
+          'Without it: any HTTP answer on the port is enough.'
         ]
       },
       {
@@ -603,21 +578,6 @@ const contentEn: HelpContent = {
           'Logs: site page → Logs → Cron.'
         ],
         code: [CODE_CRON_WORKER]
-      },
-      {
-        id: 'security',
-        title: 'Not allowed',
-        list: [
-          'privileged, cap_add, devices, security_opt, pid, ipc, network_mode, userns_mode.',
-          'ports (publishing host ports).',
-          'Host bind mounts and /var/run/docker.sock.',
-          'Any key that is not in this reference.'
-        ]
-      },
-      {
-        id: 'examples',
-        title: 'Examples',
-        code: [CODE_DOCKER_GO, CODE_COMPOSE_WINIOR, CODE_IMAGE_MANIFEST, CODE_STATIC_SPA]
       }
     ]
   },
@@ -639,6 +599,19 @@ const contentEn: HelpContent = {
           'Health check, then preSwitch hook.',
           'Switches nginx to the new release, then stops the old one.',
           'Runs postDeploy and keeps the last 3 releases for rollback.'
+        ]
+      },
+      {
+        id: 'deploy-key',
+        title: 'Private repository (deploy key)',
+        list: [
+          'dpanel never asks for a GitHub token. Public repositories are fetched over HTTPS without one.',
+          'For a private repository dpanel makes a read-only SSH key for each site. Create website shows it right after Create; later: site page → Integrations → Deploy key.',
+          'GitHub repo → Settings → Deploy keys → Add deploy key → paste the key, leave "Allow write access" off → Deploy.',
+          'One key per site. GitHub does not allow the same deploy key on two repositories.',
+          'Regenerate key replaces it: add the new key on GitHub and delete the old one there.',
+          '"Permission denied (publickey)": the key is not on GitHub yet, or it was added to another repository.',
+          'Delete forever removes the key from the server at once. Remove it on GitHub too (the delete log shows its fingerprint).'
         ]
       },
       {
@@ -691,27 +664,13 @@ const contentEn: HelpContent = {
         code: [CODE_SITE_KEY_ENV]
       },
       {
-        id: 'secrets-key',
-        title: 'DPANEL_SECRETS_KEY',
-        list: [
-          'Env groups and tokens are encrypted with DPANEL_SECRETS_KEY in /opt/stack/.env.',
-          'Lose DPANEL_SECRETS_KEY = lose secrets. Keep a copy (also in CREDENTIALS.txt).'
-        ]
-      },
-      {
         id: 'logs',
         title: 'Logs and troubleshooting',
         list: [
-          'Deploy log: shown live; kept in logs/sites/<slug>/deploy-<release>.log.',
+          'Deploy log: shown live, and later on the site page → Logs → Deploy.',
           'Container logs: site page → Logs → App.',
           '"App must listen on 0.0.0.0:<port>" → fix the port in dpanel.yml or the app.'
         ]
-      },
-      {
-        id: 'ssh',
-        title: 'From SSH',
-        list: ['Panel down? Re-run a release that already has a plan. Changing dpanel.yml needs the panel.'],
-        code: [CODE_SSH_REDEPLOY]
       }
     ]
   }

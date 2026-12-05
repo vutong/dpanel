@@ -1,17 +1,14 @@
 import type { HelpContent } from './types'
 import {
-  CODE_COMPOSE_WINIOR,
+  CODE_COMPOSE_API_WEB,
   CODE_CRON_WORKER,
   CODE_CURL_DEPLOY,
   CODE_DOCKER_GO,
-  CODE_DOCKER_NEXT,
   CODE_GITHUB_ACTIONS,
   CODE_IMAGE_MANIFEST,
-  CODE_NEXT_DOCKERFILE,
   CODE_PHP_DB,
   CODE_PHP_TREE,
   CODE_SITE_KEY_ENV,
-  CODE_SSH_REDEPLOY,
   CODE_STATIC_PLAIN,
   CODE_STATIC_SPA,
   CODE_WEBHOOK
@@ -49,7 +46,7 @@ const contentVi: HelpContent = {
       setup: [
         {
           title: 'Tạo site',
-          text: 'Create website → Runtime Node → dán URL GitHub. Repo private: thêm token.'
+          text: 'Create website → Runtime Node → dán URL GitHub. Repo private: thêm deploy key dpanel hiển thị vào GitHub (chỉ đọc), rồi Deploy.'
         },
         { title: 'Thêm biến', text: 'Mở site → Env groups → nhóm app → thêm biến.' },
         { title: 'Deploy', text: 'Bấm Deploy và theo dõi log.' }
@@ -62,6 +59,10 @@ const contentVi: HelpContent = {
         'Các bản cũ nằm ở Releases, có nút Rollback.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Repo private: thêm deploy key vào GitHub. Xem Help → Deploy → Repo private.'
+        },
         {
           problem: 'Health check failed',
           fix: 'App phải lắng nghe 0.0.0.0:3000. Đọc HOST và PORT từ env.'
@@ -105,6 +106,10 @@ const contentVi: HelpContent = {
         'File tải lên bằng File manager có hiệu lực ngay.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Repo private: thêm deploy key vào GitHub. Xem Help → Deploy → Repo private.'
+        },
         { problem: '404 ở mọi trang', fix: 'File chưa nằm trong public/.' },
         { problem: '403 / không ghi được upload', fix: 'Bấm Fix permissions trên trang site.' },
         {
@@ -130,8 +135,6 @@ const contentVi: HelpContent = {
       ],
       setup: [
         { title: 'Thêm dpanel.yml', text: 'Ví dụ tối thiểu cho Go API:', code: CODE_DOCKER_GO },
-        { title: 'Ví dụ Next.js', text: 'Dùng output: standalone, rồi:', code: CODE_DOCKER_NEXT },
-        { title: 'Dockerfile cho Next.js', code: CODE_NEXT_DOCKERFILE },
         { title: 'Thêm biến', text: 'Trang site → Env groups → thêm các nhóm ghi trong env: [...].' },
         { title: 'Deploy', text: 'Bấm Deploy. Sửa các lỗi dpanel.yml hiện ra rồi Deploy lại.' }
       ],
@@ -143,6 +146,10 @@ const contentVi: HelpContent = {
         'Rollback chạy lại image cũ, không build lại.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Repo private: thêm deploy key vào GitHub. Xem Help → Deploy → Repo private.'
+        },
         {
           problem: 'Health check failed',
           fix: 'Sai cổng, app nghe 127.0.0.1, hoặc health.path trả lỗi.'
@@ -157,21 +164,19 @@ const contentVi: HelpContent = {
       summary: 'Nhiều service từ một repo; một service công khai, các service khác dùng nội bộ.',
       useFor: ['API + web, worker chạy nền, service nội bộ.'],
       notFor: [
-        'docker-compose.yml của bạn không bao giờ được chạy. dpanel dựng stack từ dpanel.yml.',
         'Chỉ một service → dùng Docker.'
       ],
       repoNeeds: [
         'Mỗi service một Dockerfile (hoặc một file với các stage build.target).',
-        'dpanel.yml có runtime: compose, tối đa 6 service.',
+        'dpanel.yml có runtime: compose, tối đa 6 service. docker-compose.yml của bạn không bao giờ được chạy.',
         'Đúng một service có public: true.'
       ],
       setup: [
-        { title: 'Ví dụ: API + web', text: 'Các service gọi nhau bằng tên: http://api:3000.', code: CODE_COMPOSE_WINIOR },
+        { title: 'Ví dụ: API + web', text: 'Các service gọi nhau bằng tên: http://api:3000.', code: CODE_COMPOSE_API_WEB },
         { title: 'Env groups', text: 'Tạo mỗi service một nhóm (api, web) trên trang site.' },
         {
           title: 'Gọi API dpanel',
-          text: 'Admin bật Internal API (trang site → Integrations), rồi tạo site key và dán vào một nhóm biến.',
-          code: CODE_SITE_KEY_ENV
+          text: 'Trang site → Integrations: bật Internal API và tạo site key. Xem Help → Deploy → API key theo site.'
         },
         { title: 'Deploy', text: 'Bấm Deploy. Mọi service chạy xong mới chuyển traffic.' }
       ],
@@ -183,6 +188,10 @@ const contentVi: HelpContent = {
         'Hook postDeploy chạy sau khi chuyển; lỗi chỉ là cảnh báo.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Repo private: thêm deploy key vào GitHub. Xem Help → Deploy → Repo private.'
+        },
         { problem: '"exactly one public service"', fix: 'Chỉ đặt public: true cho một service.' },
         { problem: 'web không gọi được api', fix: 'Dùng tên service và cổng của nó: http://api:3000.' },
         { problem: 'Không vào được MariaDB', fix: 'Admin bật Database access; host là mariadb.' },
@@ -202,7 +211,7 @@ const contentVi: HelpContent = {
       setup: [
         { title: 'dpanel.yml', code: CODE_IMAGE_MANIFEST },
         {
-          title: 'Key deploy',
+          title: 'Key cho CI',
           text: 'Trang site → Integrations → Site API key → quyền Deploy. Lưu key và secret vào secret của CI.'
         },
         { title: 'GitHub Actions', text: 'Build, đẩy lên GHCR, rồi gọi dpanel:', code: CODE_GITHUB_ACTIONS },
@@ -243,10 +252,13 @@ const contentVi: HelpContent = {
       env: 'Không có env lúc chạy. Giá trị lúc build phải nằm trong repo (chúng lộ ra file public).',
       deploy: [
         'spa: true trả index.html cho URL không khớp file (routing phía client).',
-        'Symlink trong output không được phục vụ.',
         'Rollback chuyển về thư mục release cũ.'
       ],
       troubleshooting: [
+        {
+          problem: 'Permission denied (publickey)',
+          fix: 'Repo private: thêm deploy key vào GitHub. Xem Help → Deploy → Repo private.'
+        },
         { problem: '404 khi tải lại trang', fix: 'Đặt spa: true cho routing phía client.' },
         { problem: 'Trang trắng / sai thư mục', fix: 'Kiểm tra static.output (vd dist).' },
         { problem: 'Build lỗi', fix: 'Commit file lock; build chạy bằng Node 22.' }
@@ -310,7 +322,7 @@ const contentVi: HelpContent = {
         id: 'services-build',
         title: 'build',
         list: [
-          'context và dockerfile phải nằm trong repo: không đường dẫn tuyệt đối, không .., không symlink ra ngoài.',
+          'context và dockerfile phải nằm trong repo.',
           'build.args nằm trong image. Không bao giờ đặt secret ở đây.'
         ]
       },
@@ -336,8 +348,7 @@ const contentVi: HelpContent = {
         title: 'health',
         list: [
           'Có health.path: dpanel chờ mã 2xx hoặc 3xx.',
-          'Không có: chỉ cần cổng trả về bất kỳ phản hồi HTTP nào.',
-          'dpanel thử lại mỗi 2 giây cho tới health.timeout.'
+          'Không có: chỉ cần cổng trả về bất kỳ phản hồi HTTP nào.'
         ]
       },
       {
@@ -423,21 +434,6 @@ const contentVi: HelpContent = {
           'Log: trang site → Logs → Cron.'
         ],
         code: [CODE_CRON_WORKER]
-      },
-      {
-        id: 'security',
-        title: 'Không được phép',
-        list: [
-          'privileged, cap_add, devices, security_opt, pid, ipc, network_mode, userns_mode.',
-          'ports (mở cổng ra host).',
-          'Bind mount thư mục host và /var/run/docker.sock.',
-          'Bất kỳ khóa nào không có trong tham chiếu này.'
-        ]
-      },
-      {
-        id: 'examples',
-        title: 'Ví dụ',
-        code: [CODE_DOCKER_GO, CODE_COMPOSE_WINIOR, CODE_IMAGE_MANIFEST, CODE_STATIC_SPA]
       }
     ]
   },
@@ -459,6 +455,19 @@ const contentVi: HelpContent = {
           'Health check, rồi hook preSwitch.',
           'Chuyển nginx sang release mới, rồi dừng release cũ.',
           'Chạy postDeploy và giữ 3 release gần nhất để rollback.'
+        ]
+      },
+      {
+        id: 'deploy-key',
+        title: 'Repo private (deploy key)',
+        list: [
+          'dpanel không bao giờ hỏi GitHub token. Repo public được tải qua HTTPS, không cần gì thêm.',
+          'Với repo private, dpanel tạo cho mỗi site một SSH key chỉ đọc. Trang Create website hiện key ngay sau khi tạo; về sau: trang site → Integrations → Deploy key.',
+          'GitHub repo → Settings → Deploy keys → Add deploy key → dán key, để tắt "Allow write access" → Deploy.',
+          'Mỗi site một key. GitHub không cho dùng cùng một deploy key cho hai repo.',
+          'Regenerate key thay key cũ: thêm key mới vào GitHub và xóa key cũ ở đó.',
+          '"Permission denied (publickey)": key chưa được thêm vào GitHub, hoặc đã thêm nhầm repo khác.',
+          'Delete forever xóa key trên server ngay. Gỡ cả key trên GitHub (log xóa site có fingerprint của key).'
         ]
       },
       {
@@ -511,27 +520,13 @@ const contentVi: HelpContent = {
         code: [CODE_SITE_KEY_ENV]
       },
       {
-        id: 'secrets-key',
-        title: 'DPANEL_SECRETS_KEY',
-        list: [
-          'Env groups và token được mã hóa bằng DPANEL_SECRETS_KEY trong /opt/stack/.env.',
-          'Mất DPANEL_SECRETS_KEY là mất secret. Hãy lưu một bản (có trong CREDENTIALS.txt).'
-        ]
-      },
-      {
         id: 'logs',
         title: 'Log và xử lý lỗi',
         list: [
-          'Log deploy: hiện trực tiếp; lưu ở logs/sites/<slug>/deploy-<release>.log.',
+          'Log deploy: hiện trực tiếp, xem lại ở trang site → Logs → Deploy.',
           'Log container: trang site → Logs → App.',
           '"App must listen on 0.0.0.0:<port>" → sửa cổng trong dpanel.yml hoặc trong app.'
         ]
-      },
-      {
-        id: 'ssh',
-        title: 'Từ SSH',
-        list: ['Panel không vào được? Chạy lại release đã có plan. Đổi dpanel.yml thì phải deploy từ panel.'],
-        code: [CODE_SSH_REDEPLOY]
       }
     ]
   }

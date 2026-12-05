@@ -140,7 +140,7 @@ services:
     env: [web]
 ```
 
-### `compose`: Winior Platform (Go API và Nuxt web)
+### `compose`: app.example.com (Go API và Nuxt web)
 
 ```yaml
 version: 1
@@ -163,10 +163,10 @@ services:
 hooks:
   postDeploy:
     - service: api
-      run: ["/app/bin/dpanelsync"]
+      run: ["/app/bin/sync-domains"]
 ```
 
-Kiểm tra lại đường dẫn Dockerfile, `/healthz` và lệnh đồng bộ domain theo repo Winior lúc triển khai.
+Kiểm tra lại đường dẫn Dockerfile, `/healthz` và lệnh đồng bộ domain theo repo của app lúc triển khai.
 
 ### `image`: build trên GitHub Actions
 

@@ -5,8 +5,8 @@ import { detectRuntime, type DetectResult } from '../../utils/runtime/detect'
 
 /**
  * Suggest a runtime for the Create form (manifest.md §6) by reading a few files of the GitHub
- * repository through the GitHub API. Body { githubUrl, branch?, githubToken? }.
- * The token is only sent to api.github.com for this request — never stored or logged.
+ * repository through the public GitHub API (no token). Body { githubUrl, branch? }.
+ * Private repositories answer 404: the admin picks the runtime by hand.
  */
 const MAX_FILE_BYTES = 256 * 1024
 
@@ -20,15 +20,13 @@ function ownerRepo(url: string): { owner: string; repo: string } {
 
 export default defineEventHandler(async (event): Promise<DetectResult & { ok: true; files: string[] }> => {
   requireAuth(event)
-  const body = await readBody<{ githubUrl?: string; branch?: string; githubToken?: string }>(event).catch(() => ({}))
+  const body = await readBody<{ githubUrl?: string; branch?: string }>(event).catch(() => ({}))
   const url = normalizeGithubUrl(String(body?.githubUrl || ''))
   const branch = normalizeBranch(body?.branch)
-  const token = String(body?.githubToken || '').trim()
   const { owner, repo } = ownerRepo(url)
   const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents`
   const ref = branch ? `?ref=${encodeURIComponent(branch)}` : ''
   const headers: Record<string, string> = { 'User-Agent': 'dpanel', 'X-GitHub-Api-Version': '2022-11-28' }
-  if (token) headers.Authorization = `Bearer ${token}`
 
   async function list(path: string): Promise<string[]> {
     const res = await fetch(`${base}${path ? `/${path}` : ''}${ref}`, {
@@ -37,7 +35,7 @@ export default defineEventHandler(async (event): Promise<DetectResult & { ok: tr
     })
     if (res.status === 404) {
       if (!path) {
-        throw createError({ statusCode: 404, statusMessage: 'Repository or branch not found (private repo needs a token)' })
+        throw createError({ statusCode: 404, statusMessage: 'Repository or branch not found, or the repository is private — choose the runtime yourself' })
       }
       return []
     }

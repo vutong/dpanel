@@ -153,6 +153,15 @@ export type RuntimeSettings = {
   databaseAccess: boolean
   webhook: { hookId: string; secret: string } | null
   registry: { server: string; username: string; token: string } | null
+  /** Read-only SSH deploy key for the GitHub repo (deploy.md §1). privateKey is encrypted. */
+  deployKey: DeployKeyRecord | null
+}
+
+export type DeployKeyRecord = {
+  publicKey: string
+  privateKey: string
+  fingerprint: string
+  createdAt: string
 }
 
 /** data/panel/site-runtime/<slug>/pending.json — one queued deploy request (deploy.md §4). */

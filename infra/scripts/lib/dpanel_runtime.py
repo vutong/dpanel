@@ -12,6 +12,7 @@ Never prints env values or secrets.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -572,11 +573,58 @@ def cmd_active_limits(domain):
         print(SEP.join([s["containers"][color], str(r.get("memoryMb") or ""), str(r.get("cpus") or "")]))
 
 
+ORPHAN_NAME_RE = re.compile(r"^[a-zA-Z0-9-]+(\.json)?$")
+
+
+def cmd_prune_orphan_data():
+    """Remove site-runtime/<slug>(.json|/) and site-env/<slug>/ of sites no longer in sites.json.
+
+    These hold the encrypted deploy key, webhook secret, registry token and env groups, so a
+    purge that stopped half-way (panel restart during the background step) must not leave them.
+    Does nothing unless sites.json reads as a list (an unreadable registry never deletes data).
+    """
+    path = os.path.join(STACK_ROOT, "data", "panel", "sites.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            sites = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(sites, list):
+        return
+    keep = set()
+    for s in sites:
+        d = str((s or {}).get("domain") or "").strip() if isinstance(s, dict) else ""
+        if d:
+            keep.add(file_slug(d))
+    roots = [runtime_dir(), os.path.join(STACK_ROOT, "data", "panel", "site-env")]
+    for root in roots:
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for name in names:
+            # Skip temp files (.tmp-*, *.tmp) and anything that is not a site slug.
+            if name.startswith(".") or not ORPHAN_NAME_RE.match(name):
+                continue
+            slug = name[:-5] if name.endswith(".json") else name
+            if slug in keep:
+                continue
+            full = os.path.join(root, name)
+            try:
+                if os.path.isdir(full) and not os.path.islink(full):
+                    shutil.rmtree(full)
+                else:
+                    os.remove(full)
+                print(os.path.relpath(full, STACK_ROOT))
+            except OSError:
+                pass
+
+
 def main(argv):
     if len(argv) < 2:
         die("usage: dpanel_runtime.py <command> ...")
     cmd, args = argv[1], argv[2:]
-    if args and cmd not in ("sites", "wait-http") and not DOMAIN_RE.match(args[0]):
+    if args and cmd not in ("sites", "wait-http", "prune-orphan-data") and not DOMAIN_RE.match(args[0]):
         die("invalid domain")
     table = {
         "state-get": (cmd_state_get, 2),
@@ -597,6 +645,7 @@ def main(argv):
         "release-images": (cmd_release_images, 1),
         "settings-get": (cmd_settings_get, 2),
         "active-containers": (cmd_active_containers, 1),
+        "prune-orphan-data": (cmd_prune_orphan_data, 0),
     }
     if cmd not in table:
         die("unknown command %s" % cmd)

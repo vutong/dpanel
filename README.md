@@ -105,8 +105,9 @@ First run on an old install (before `update.sh` existed): `dpanel update` downlo
 **Upgrading to the runtime model (Node / PHP / Docker / Compose / Image / Static):**
 
 1. Sites created by older versions (Node in `compose.d/node-*.yml`, PHP on the shared `php-fpm`) are not migrated. Delete them in the panel (**Delete forever**) before `dpanel update`; `dpanel update` stops and lists them if any remain. Then create them again and click **Deploy**. Values from the old `apps/<domain>/.env` go into an env group.
-2. `dpanel update` creates `DPANEL_SECRETS_KEY` in `/opt/stack/.env` (also written to `CREDENTIALS.txt`). It encrypts env groups and tokens — **keep a copy**; losing it means losing those secrets.
+2. `dpanel update` creates `DPANEL_SECRETS_KEY` in `/opt/stack/.env` (also written to `CREDENTIALS.txt`). It encrypts env groups, deploy keys and tokens — **keep a copy**; losing it means losing those secrets.
 3. API keys without a site are deleted. Create a new key per site and update the apps that use one.
+4. GitHub tokens are no longer used. Private repositories need the site's **deploy key**: site page → **Integrations → Deploy key** → add it on GitHub (repository → Settings → Deploy keys, read-only), then **Deploy**. Public repositories need nothing.
 
 ```bash
 dpanel status
@@ -249,7 +250,7 @@ Panel UI: **Settings → API Keys**, or site page → **Integrations → Site AP
 - Request headers: `x-dpanel-api-key`, `x-dpanel-api-secret`. A key of another site → **403**.
 - Failed auth is limited to about **1 request/second per IP**; valid credentials are not rate-limited.
 - `GET /api/sites/check?domain=example.com` → `{ "available": true|false }` (any site's Read key may ask; exact hostname match across site domains / extraDomains / wildcard apex+www).
-- **Upgrading from an older dpanel:** keys without a site are deleted by `dpanel update`. Create a new key per site (for example for Winior Platform) and update the app's env group.
+- **Upgrading from an older dpanel:** keys without a site are deleted by `dpanel update`. Create a new key per site and update the app's env group.
 
 Details: [docs/api-keys.md](./docs/api-keys.md).
 

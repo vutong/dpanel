@@ -26,10 +26,10 @@ Help
   Choose a runtime      /help
   Runtimes              /help/runtimes          (danh sách, mở từng runtime ở /help/runtimes/<id>)
   dpanel.yml            /help/manifest          (hiện từ giai đoạn 1)
-  Deploy & env          /help/deploy            (hiện từ giai đoạn 1)
+  Deploy                /help/deploy            (hiện từ giai đoạn 1)
 ```
 
-- Icon nhóm và các mục: thêm vào `panel/components/AppIcon.vue` các icon `help-circle` (nhóm, "Choose a runtime"), `layers` (Runtimes), `file-code` (dpanel.yml), `rocket` (Deploy & env), `languages` (nút đổi ngôn ngữ). Nét vẽ cùng kiểu với icon hiện có (stroke, viewBox 24).
+- Icon nhóm và các mục: thêm vào `panel/components/AppIcon.vue` các icon `help-circle` (nhóm, "Choose a runtime"), `layers` (Runtimes), `file-code` (dpanel.yml), `rocket` (Deploy), `languages` (nút đổi ngôn ngữ). Nét vẽ cùng kiểu với icon hiện có (stroke, viewBox 24).
 - Nhãn nhóm Help và các mục con lấy từ i18n. Nhãn các nhóm khác của sidebar giữ nguyên chữ cứng tiếng Anh.
 - `presenceSections` trong layout không cần thêm `help`, vì trang Help không poll dữ liệu.
 - Trang Help chỉ là nội dung tĩnh, không gọi API, nên không cần skeleton.
@@ -208,7 +208,7 @@ Nội dung chính thức ở mục `runtimes.php` của hai file nội dung. Tó
   - exactly one `public: true`;
   - services call each other by name (`http://api:3000`);
   - build args must not contain secrets.
-- **Example:** Winior (copy from [manifest.md](./manifest.md)).
+- **Example:** app.example.com (copy from [manifest.md](./manifest.md)).
 
 ### 6.6. Image (giai đoạn 4)
 
@@ -226,14 +226,16 @@ Nội dung chính thức ở mục `runtimes.php` của hai file nội dung. Tó
 ### 6.8. `/help/manifest` và `/help/deploy` (giai đoạn 1)
 
 - `/help/manifest`:
-  - tóm tắt [manifest.md](./manifest.md) mục 1–5 theo góc nhìn người dùng: bảng trường, ví dụ, các điều không được phép;
+  - tóm tắt [manifest.md](./manifest.md) mục 1–5 theo góc nhìn người dùng: bảng trường và ví dụ ngay trong mục liên quan (không có mục "Examples" lặp lại, không liệt kê các khóa bị cấm: khóa lạ đã là lỗi);
   - mỗi trường có anchor (`#services-port`, `#health`, ...) để link từ lỗi kiểm tra.
 - `/help/deploy`:
   - các bước deploy bằng lời đơn giản;
   - rollback;
   - nhóm biến;
   - webhook GitHub (cách dán URL và secret vào repo GitHub);
-  - "lose `DPANEL_SECRETS_KEY` = lose secrets" (từ giai đoạn 3).
+  - repo private (deploy key), CI, API key theo site.
+- Không đưa vào Help (dành cho người quản trị server, đã có ở `README.md`): lệnh SSH, đường dẫn trên server, `DPANEL_SECRETS_KEY`, chi tiết cơ chế bảo vệ bên trong (symlink, thử lại health, cổng SSH dự phòng). Help được đóng gói vào JS tải được không cần đăng nhập.
+- Không lặp: lỗi chung (vd "Permission denied (publickey)") ghi một dòng ngắn ở runtime, chi tiết ở một mục trong `/help/deploy`.
 
 ## 7. Quy tắc cập nhật
 

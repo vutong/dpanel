@@ -309,14 +309,10 @@
             <label class="label" for="deploy-ref">Commit or tag (optional)</label>
             <input id="deploy-ref" v-model="deployRef" class="input" placeholder="Empty = latest commit of the branch" />
           </div>
-          <div class="field">
-            <label class="label" for="deploy-token">GitHub token (private repo)</label>
-            <input id="deploy-token" v-model="deployToken" class="input" type="password" autocomplete="off" />
-            <label class="checkbox-label">
-              <input v-model="deploySaveToken" type="checkbox" />
-              Save token in this browser
-            </label>
-          </div>
+          <p class="muted">
+            Private repository: add this site's deploy key on GitHub first —
+            <a href="#" @click.prevent="openIntegrationsFromDeploy">Integrations → Deploy key</a>.
+          </p>
         </template>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" @click="deployOpen = false">Cancel</button>
@@ -495,9 +491,6 @@ const deployOpen = ref(false)
 const deployGithubUrl = ref('')
 const deployBranch = ref('')
 const deployRef = ref('')
-const deployToken = ref('')
-const deploySaveToken = ref(false)
-const gitTokenStorage = useGitHubTokenStorage()
 const deleteOpen = ref(false)
 const suspendOpen = ref(false)
 const unsuspendOpen = ref(false)
@@ -546,31 +539,30 @@ function startStream(op: SiteOpKind) {
 }
 
 function openDeploy() {
-  const domain = site.value?.domain || domainParam.value
   deployGithubUrl.value = site.value?.githubUrl || ''
   deployBranch.value = site.value?.branch || ''
   deployRef.value = ''
-  deploySaveToken.value = gitTokenStorage.getSavePreference(domain)
-  deployToken.value = gitTokenStorage.getSavedToken(domain)
   deployOpen.value = true
   clearAlert()
+}
+
+function openIntegrationsFromDeploy() {
+  deployOpen.value = false
+  integrationsOpen.value = true
 }
 
 async function confirmDeploy() {
   if (!site.value) return
   clearAlert()
   const url = deployGithubUrl.value.trim()
-  const token = deployToken.value.trim()
   const ref = deployRef.value.trim()
-  if (url) gitTokenStorage.persist(site.value.domain, token, deploySaveToken.value)
   try {
     const res = await $fetch<{ queued: boolean }>(`/api/websites/${encodeURIComponent(site.value.domain)}/deploy`, {
       method: 'POST',
       body: {
         githubUrl: url || undefined,
         branch: url ? deployBranch.value.trim() : undefined,
-        ref: ref || undefined,
-        githubToken: token || undefined
+        ref: ref || undefined
       }
     })
     deployOpen.value = false

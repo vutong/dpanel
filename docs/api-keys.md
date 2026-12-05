@@ -72,7 +72,7 @@ curl -fsS -X POST "https://<panel-domain>/api/sites/app.example.com/deploy" \
 
 ## Upgrading
 
-Keys created before keys were bound to sites (for example the key used by Winior Platform) are deleted by
+Keys created before keys were bound to sites are deleted by
 `dpanel update`. Create a new key for each site and update the app's env group.
 
 ## Manual verify checklist

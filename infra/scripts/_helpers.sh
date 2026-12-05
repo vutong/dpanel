@@ -869,7 +869,12 @@ prune_orphan_site_artifacts() {
     [[ "${registered_domains}" == *" $1 "* ]]
   }
 
-  local f domain slug project cid
+  local f domain slug project cid orphan
+  # Encrypted secrets (deploy key, webhook, registry token, env groups) of removed sites.
+  while IFS= read -r orphan; do
+    [[ -n "${orphan}" ]] && echo "[dpanel] Removed orphan site data: ${orphan}" >&2
+  done < <(rt_py prune-orphan-data 2>/dev/null || true)
+
   shopt -s nullglob
   for f in "${STACK_ROOT}"/infra/nginx/conf.d/*.conf "${STACK_ROOT}"/infra/nginx/conf.d/disabled/*.conf; do
     [[ -f "$f" ]] || continue

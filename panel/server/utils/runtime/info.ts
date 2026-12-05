@@ -35,6 +35,7 @@ export type RuntimeView = {
     databaseAccess: boolean
     webhook: { hookId: string } | null
     registry: { server: string; username: string } | null
+    deployKey: { publicKey: string; fingerprint: string; createdAt: string } | null
   }
   pending: { requestedAt: string; source: string } | null
 }
@@ -94,7 +95,10 @@ export async function readRuntimeView(domain: string): Promise<RuntimeView> {
       allowInternalApi: settings.allowInternalApi,
       databaseAccess: settings.databaseAccess,
       webhook: settings.webhook ? { hookId: settings.webhook.hookId } : null,
-      registry: settings.registry ? { server: settings.registry.server, username: settings.registry.username } : null
+      registry: settings.registry ? { server: settings.registry.server, username: settings.registry.username } : null,
+      deployKey: settings.deployKey
+        ? { publicKey: settings.deployKey.publicKey, fingerprint: settings.deployKey.fingerprint, createdAt: settings.deployKey.createdAt }
+        : null
     },
     pending: pending ? { requestedAt: pending.requestedAt, source: pending.source } : null
   }

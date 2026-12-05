@@ -34,6 +34,30 @@
           </label>
         </section>
 
+        <!-- Deploy key -->
+        <section class="int-section">
+          <h3>Deploy key</h3>
+          <p class="hint">
+            Read-only SSH key dpanel uses to fetch a <strong>private</strong> repository. No GitHub token is needed.
+            <NuxtLink to="/help/deploy#deploy-key">Help</NuxtLink>
+          </p>
+          <p v-if="!githubUrl" class="hint">Set a GitHub repository (Deploy → Repository) first.</p>
+          <template v-else>
+            <DeployKeyBox
+              v-if="settings.deployKey"
+              :public-key="settings.deployKey.publicKey"
+              :fingerprint="settings.deployKey.fingerprint"
+              :add-url="deployKeyAddUrl"
+            />
+            <p v-else class="hint">No key yet — it is made on the next Deploy, or generate it now.</p>
+            <div class="int-actions">
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="generateDeployKey">
+                {{ settings.deployKey ? 'Regenerate key' : 'Generate key' }}
+              </button>
+            </div>
+          </template>
+        </section>
+
         <!-- Webhook -->
         <section class="int-section">
           <h3>GitHub webhook</h3>
@@ -150,6 +174,7 @@ type Settings = {
   databaseAccess: boolean
   webhook: { hookId: string } | null
   registry: { server: string; username: string } | null
+  deployKey: { publicKey: string; fingerprint: string; createdAt: string } | null
 }
 
 const props = defineProps<{
@@ -172,6 +197,7 @@ const { copyFeedback, copyText } = useCopyText()
 
 const origin = computed(() => (import.meta.client ? window.location.origin : ''))
 const base = computed(() => `/api/websites/${encodeURIComponent(props.domain)}`)
+const deployKeyAddUrl = computed(() => githubDeployKeyAddUrl(props.githubUrl))
 const webhookCopyText = computed(() =>
   webhookResult.value ? `${origin.value}${webhookResult.value.path}\n${webhookResult.value.secret}` : ''
 )
@@ -221,6 +247,20 @@ function generateWebhook() {
     webhookResult.value = await $fetch<{ path: string; secret: string }>(`${base.value}/webhook`, { method: 'POST' })
     emit('changed')
   }, 'Could not generate webhook')
+}
+
+function generateDeployKey() {
+  if (
+    props.settings?.deployKey &&
+    import.meta.client &&
+    !confirm('Make a new deploy key? Add the new key on GitHub and delete the old one there — deploys of a private repository fail until you do.')
+  ) {
+    return
+  }
+  void run(async () => {
+    await $fetch(`${base.value}/deploy-key`, { method: 'POST' })
+    emit('changed')
+  }, 'Could not generate the deploy key')
 }
 
 function disableWebhook() {

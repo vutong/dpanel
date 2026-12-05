@@ -177,6 +177,7 @@ export type RuntimeViewData = {
     databaseAccess: boolean
     webhook: { hookId: string } | null
     registry: { server: string; username: string } | null
+    deployKey: { publicKey: string; fingerprint: string; createdAt: string } | null
   }
   pending: { requestedAt: string; source: string } | null
 }
