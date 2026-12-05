@@ -19,8 +19,11 @@ if [[ -n "${TARGET}" && ! "${TARGET}" =~ ^[a-zA-Z0-9.-]+$ ]]; then
 fi
 
 SCAN_PATH="/opt/stack/apps"
+# Volumes declared in dpanel.yml (docker / compose / image sites keep uploads there, not in apps/).
+VOL_PATH="/opt/stack/data/sites"
 if [[ -n "${TARGET}" ]]; then
   SCAN_PATH="/opt/stack/apps/${TARGET}"
+  VOL_PATH="/opt/stack/data/sites/$(echo "${TARGET}" | tr '.' '-' | tr -cd 'a-zA-Z0-9-')/volumes"
 fi
 
 CMD="
@@ -30,11 +33,14 @@ fi
 if [[ ! -d '${SCAN_PATH}' ]]; then
   echo 'scan path not found' >&2; exit 1
 fi
-# Prefer clamdscan if daemon up; fallback clamscan
+paths=('${SCAN_PATH}')
+[[ -d '${VOL_PATH}' ]] && paths+=('${VOL_PATH}')
+# Prefer clamdscan if daemon up (--fdpass: the daemon user cannot open root-only site files);
+# fallback clamscan
 if systemctl is-active clamav-daemon >/dev/null 2>&1 && command -v clamdscan >/dev/null 2>&1; then
-  clamdscan -i --no-summary '${SCAN_PATH}' 2>&1 || true
+  clamdscan -i --no-summary --fdpass \"\${paths[@]}\" 2>&1 || true
 else
-  clamscan -r -i --no-summary '${SCAN_PATH}' 2>&1 || true
+  clamscan -r -i --no-summary \"\${paths[@]}\" 2>&1 || true
 fi
 "
 
@@ -46,12 +52,26 @@ fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 required"
 
-STACK_ROOT="${STACK_ROOT}" TARGET="${TARGET}" SCAN_OUT="${OUT}" python3 - <<'PY'
+STACK_ROOT="${STACK_ROOT}" TARGET="${TARGET}" VOL_PATH="${VOL_PATH}" SCAN_OUT="${OUT}" python3 - <<'PY'
 import json, os, re
 
 stack = os.environ.get("STACK_ROOT", "/opt/stack")
 target = os.environ.get("TARGET", "")
 raw = os.environ.get("SCAN_OUT", "")
+
+def slug_of(domain):
+    return re.sub(r"[^a-zA-Z0-9-]", "", domain.replace(".", "-"))
+
+# data/sites/<slug>/volumes/... → domain (slug map from the site registry).
+slug_to_domain = {}
+try:
+    with open(os.path.join(stack, "data", "panel", "sites.json"), encoding="utf-8") as f:
+        for s in json.load(f) or []:
+            d = str((s or {}).get("domain") or "").strip()
+            if d:
+                slug_to_domain[slug_of(d)] = d
+except Exception:
+    pass
 
 infected = []
 for line in raw.splitlines():
@@ -66,11 +86,18 @@ for line in raw.splitlines():
         domain = parts[0] if parts else None
         rel_path = parts[1] if len(parts) > 1 else ""
         infected.append({"path": path, "domain": domain, "relPath": rel_path, "line": line})
+    elif path.startswith("/opt/stack/data/sites/"):
+        rel = path[len("/opt/stack/data/sites/"):]
+        parts = rel.split("/", 1)
+        domain = slug_to_domain.get(parts[0]) if parts else None
+        rel_path = parts[1] if len(parts) > 1 else ""
+        infected.append({"path": path, "domain": domain, "relPath": rel_path, "line": line})
 
 print(json.dumps({
     "ok": True,
     "target": target or "all",
     "scanPath": f"/opt/stack/apps/{target}" if target else "/opt/stack/apps",
+    "volumesPath": os.environ.get("VOL_PATH", ""),
     "infectedCount": len(infected),
     "infected": infected,
     "logTail": raw[-8000:] if len(raw) > 8000 else raw,

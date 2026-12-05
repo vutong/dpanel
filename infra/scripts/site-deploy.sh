@@ -185,9 +185,19 @@ deploy_containers() {
     label=()
     # The shared PHP preset image is not per site — no site label (purge must not delete it).
     [[ "${image}" == dpsite/* ]] && label=(--label "dpanel.site=${DOMAIN}")
+    if [[ -z "${BUILDKIT_MODE:-}" ]]; then
+      # BuildKit needs the buildx plugin (docker-cli-buildx in the panel image). Panels built
+      # before it was added fall back to the classic builder instead of failing every build.
+      if docker buildx version >/dev/null 2>&1; then
+        BUILDKIT_MODE=1
+      else
+        BUILDKIT_MODE=0
+        log "WARNING: docker buildx is missing — using the classic builder (RUN --mount and other BuildKit-only Dockerfile features will fail). Fix: sudo dpanel update"
+      fi
+    fi
     status "Building ${name}…"
     log "docker build ${name} → ${image}"
-    if ! DOCKER_BUILDKIT=1 run_with_timeout "${RT_BUILD_TIMEOUT_SEC}" docker build --pull=false \
+    if ! DOCKER_BUILDKIT="${BUILDKIT_MODE}" run_with_timeout "${RT_BUILD_TIMEOUT_SEC}" docker build --pull=false \
       "${label[@]}" -t "${image}" "${bargs[@]}"; then
       fail "Build of ${name} failed or took longer than $((RT_BUILD_TIMEOUT_SEC / 60)) minutes"
     fi
