@@ -135,9 +135,9 @@ if [[ -z "${BRANCH}" ]]; then
   github_log "Default branch: ${BRANCH}"
 fi
 
+# Only the newest commit is needed (rollback uses kept images, not git history).
 github_log "git fetch origin ${BRANCH}"
-if ! github_git_in "${APP_DIR}" -C "${APP_DIR}" fetch --prune --depth 50 origin \
-  "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" 2>&1 | github_stream_redact; then
+if ! github_fetch "${APP_DIR}" --prune --depth 1 origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"; then
   github_log "ERROR: git fetch failed — check the branch name (and the deploy key for a private repository)"
   exit 1
 fi
@@ -146,7 +146,7 @@ TARGET="origin/${BRANCH}"
 if [[ -n "${REF}" ]]; then
   if ! github_git_in "${APP_DIR}" -C "${APP_DIR}" cat-file -e "${REF}^{commit}" 2>/dev/null; then
     github_log "git fetch commit ${REF}"
-    github_git_in "${APP_DIR}" -C "${APP_DIR}" fetch --depth 50 origin "${REF}" 2>&1 | github_stream_redact || true
+    github_fetch "${APP_DIR}" --depth 1 origin "${REF}" || true
   fi
   github_git_in "${APP_DIR}" -C "${APP_DIR}" cat-file -e "${REF}^{commit}" 2>/dev/null \
     || { github_log "ERROR: commit ${REF} not found in the repository"; exit 1; }

@@ -26,6 +26,40 @@ github_owner_repo() {
   return 1
 }
 
+# git fetch with a time limit and a heartbeat line every 15 s (elapsed time + size of .git), so a
+# big first fetch does not look frozen in the panel log. Per-percent progress lines are dropped.
+#   github_fetch <app_dir> <git fetch args…>
+# env DPANEL_GIT_TIMEOUT_SEC (default 1200).
+github_fetch() {
+  local app_dir="$1"
+  shift
+  local limit="${DPANEL_GIT_TIMEOUT_SEC:-1200}" pid waited=0 tick=0 rc=0 size
+  (
+    set -o pipefail
+    timeout "${limit}" git -c "safe.directory=${app_dir}" -c credential.helper= -C "${app_dir}" \
+      fetch --progress "$@" 2>&1 \
+      | tr '\r' '\n' \
+      | sed -E '/(objects|deltas): +[0-9]+%/{/done\.?$/!d}' \
+      | github_stream_redact
+  ) &
+  pid=$!
+  while kill -0 "${pid}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    tick=$((tick + 1))
+    if [[ "${tick}" -ge 15 ]]; then
+      tick=0
+      size="$(du -sh "${app_dir}/.git" 2>/dev/null | cut -f1 || true)"
+      github_log "still fetching… ${waited}s${size:+, ${size} downloaded}"
+    fi
+  done
+  wait "${pid}" || rc=$?
+  if [[ "${rc}" -eq 124 ]]; then
+    github_log "ERROR: git fetch took longer than $((limit / 60)) minutes"
+  fi
+  return "${rc}"
+}
+
 # Git 2.35+ refuses repos owned by another user (panel root vs PHP www-data) without safe.directory.
 github_git_in() {
   local app_dir="$1"
