@@ -17,7 +17,7 @@
         <ul>
           <li v-for="(e, i) in view.lastErrors" :key="i">
             <code v-if="e.path">{{ e.path }}</code> {{ e.message }}
-            <NuxtLink :to="manifestHelpLink(e.path)" class="rt-help-link">Help</NuxtLink>
+            <NuxtLink v-if="isAdmin" :to="manifestHelpLink(e.path)" class="rt-help-link">Help</NuxtLink>
           </li>
         </ul>
       </div>
@@ -135,7 +135,7 @@
             </tr>
           </tbody>
         </table>
-        <p class="rt-foot muted">
+        <p v-if="isAdmin" class="rt-foot muted">
           Failed deploy? <NuxtLink :to="`/help/runtimes/${view.runtime}#troubleshooting`">Troubleshooting</NuxtLink>
           · <NuxtLink to="/help/deploy">How deploy works</NuxtLink>
         </p>
@@ -145,6 +145,7 @@
 </template>
 
 <script setup lang="ts">
+const { isAdmin } = useAuthMe()
 type ReleaseView = {
   id: string
   commit: string | null

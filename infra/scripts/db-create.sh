@@ -37,7 +37,7 @@ with open(os.environ['SITES_FILE']) as f:
 [[ "${SITE_OK}" == "1" ]] || die "Site not found: ${SITE_DOMAIN}"
 
 DB_USER="${DB_USER:-${DB_NAME}}"
-DB_PASS="${DB_PASS:-$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9' | head -c 16)}"
+DB_PASS="${DB_PASS:-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')}"
 
 # Both go into SQL run as root: strict character sets (no quotes / backslashes).
 [[ "${DB_USER}" =~ ^[a-zA-Z0-9_]{1,80}$ ]] || die "Invalid database user (letters, digits, _)"

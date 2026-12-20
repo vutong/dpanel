@@ -2,7 +2,7 @@ import { requireAdmin } from '../../utils/auth-guard'
 import { dropPanelDbAccount } from '../../utils/pma'
 import { toPublicUser, updateUser } from '../../utils/users'
 
-/** Body: any of { email, password, role, disabled, sites }. An admin cannot lock themselves out. */
+/** Body: any of { email, password, role, disabled, sites, dashboard }. An admin cannot lock themselves out. */
 export default defineEventHandler(async (event) => {
   const me = requireAdmin(event)
   const id = String(getRouterParam(event, 'id') || '').trim()
@@ -15,7 +15,8 @@ export default defineEventHandler(async (event) => {
     password: body?.password,
     role: body?.role,
     disabled: body?.disabled,
-    sites: body?.sites
+    sites: body?.sites,
+    dashboard: body?.dashboard
   })
   // phpMyAdmin account: re-created with the new grants on next open.
   if (accessChanged) await dropPanelDbAccount(user.id)

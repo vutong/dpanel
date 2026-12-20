@@ -49,7 +49,7 @@ for protected in root mysql mariadb; do
   [[ "$DB_USER" == "$protected" ]] && die "Cannot reset password for system user: ${DB_USER}"
 done
 
-DB_PASS="${DB_PASS:-$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9' | head -c 16)}"
+DB_PASS="${DB_PASS:-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')}"
 case "${DB_USER,,}" in dpu_*|dpi_*) die "Reserved database user: ${DB_USER}" ;; esac
 # Goes into SQL run as root: no quotes / backslashes.
 [[ "${DB_PASS}" =~ ^[A-Za-z0-9._~!@#%^*+=:,?-]{8,128}$ ]] || die "Invalid password (8-128 chars, no quotes, spaces or backslashes)"

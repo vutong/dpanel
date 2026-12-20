@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3'
-import { requireSession } from '../../utils/auth-guard'
+import { requireDashboard } from '../../utils/auth-guard'
 import { containerSiteDomain, visibleSites, type Principal } from '../../utils/permissions'
 import { nameSlugFor } from '../../utils/runtime/names'
 import { dashboardCacheReadEnabled } from '../../utils/cache-read'
@@ -175,6 +175,6 @@ async function scopeStats(p: Principal, stats: DockerStatsResponse): Promise<Doc
 }
 
 export default defineEventHandler(async (event) => {
-  const p = requireSession(event)
+  const p = requireDashboard(event)
   return await scopeStats(p, await loadStats(event))
 })

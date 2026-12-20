@@ -40,7 +40,7 @@
           <h3>Deploy key</h3>
           <p class="hint">
             Read-only SSH key dpanel uses to fetch a <strong>private</strong> repository. No GitHub token is needed.
-            <NuxtLink to="/help/deploy#deploy-key">Help</NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/help/deploy#deploy-key">Help</NuxtLink>
           </p>
           <p v-if="!githubUrl" class="hint">Set a GitHub repository (Deploy → Repository) first.</p>
           <template v-else>
@@ -64,7 +64,7 @@
           <h3>GitHub webhook</h3>
           <p class="hint">
             Push to the site branch deploys automatically.
-            <NuxtLink to="/help/deploy#webhook">Help</NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/help/deploy#webhook">Help</NuxtLink>
           </p>
           <p v-if="!githubUrl" class="hint">Set a GitHub repository (Deploy → Repository) first.</p>
           <template v-else>
@@ -103,7 +103,7 @@
           <p class="hint">
             A key that only works for this site. <strong>Read &amp; Write</strong> lets the app call the panel API
             (env lines below go into an env group); <strong>Deploy</strong> is for CI.
-            <NuxtLink to="/help/deploy#site-keys">Help</NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/help/deploy#site-keys">Help</NuxtLink>
           </p>
           <div class="int-actions">
             <select v-model="keyPermission" class="select select-sm" aria-label="Permission">

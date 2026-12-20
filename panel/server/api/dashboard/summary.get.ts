@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { requireSession } from '../../utils/auth-guard'
+import { requireDashboard } from '../../utils/auth-guard'
 import { filterBySite } from '../../utils/permissions'
 import { listApiKeys } from '../../utils/api-keys'
 import { domainSlug, stackRoot } from '../../utils/stack'
@@ -38,7 +38,7 @@ async function hasActiveRelease(runtimeDir: string, domain: string): Promise<boo
 
 /** Fast counts from panel JSON only — no docker exec / MariaDB. */
 export default defineEventHandler(async (event): Promise<DashboardSummary> => {
-  const principal = requireSession(event)
+  const principal = requireDashboard(event)
 
   const panelDir = join(stackRoot(), 'data', 'panel')
   const [allSites, allDatabases, allKeys] = await Promise.all([

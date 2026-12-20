@@ -60,13 +60,14 @@
             <td><strong>{{ s.domain }}</strong></td>
             <td>
               <NuxtLink
-                v-if="getRuntimeInfo(s.runtime)"
+                v-if="getRuntimeInfo(s.runtime) && isAdmin"
                 :to="`/help/runtimes/${s.runtime}`"
                 :class="runtimeBadgeClass(s.runtime)"
                 title="How this runtime works"
               >
                 {{ runtimeLabel(s.runtime) }}
               </NuxtLink>
+              <span v-else-if="getRuntimeInfo(s.runtime)" :class="runtimeBadgeClass(s.runtime)">{{ runtimeLabel(s.runtime) }}</span>
               <span v-else class="badge">{{ s.runtime || '—' }}</span>
             </td>
             <td>

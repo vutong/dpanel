@@ -8,7 +8,7 @@
         <button type="button" class="btn btn-ghost" :disabled="uploading" @click="pickFile">
           <AppIcon name="upload" :size="16" /> Import database
         </button>
-        <NuxtLink to="/databases/create" class="btn btn-primary">+ Create database</NuxtLink>
+        <NuxtLink v-if="isAdmin" to="/databases/create" class="btn btn-primary">+ Create database</NuxtLink>
       </div>
       <input
         ref="fileInput"
@@ -43,7 +43,7 @@
     </div>
     <div v-else-if="!databases.length" class="card muted">
       No user databases yet.
-      <NuxtLink to="/databases/create">Create a database</NuxtLink>
+      <NuxtLink v-if="isAdmin" to="/databases/create">Create a database</NuxtLink>
     </div>
     <div v-else class="card table-wrap">
       <table class="table">
@@ -407,6 +407,7 @@
 </template>
 
 <script setup lang="ts">
+const { isAdmin } = useAuthMe()
 type DatabaseRow = {
   name: string
   user: string

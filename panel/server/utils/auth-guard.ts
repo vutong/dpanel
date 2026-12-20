@@ -1,6 +1,6 @@
 import { getCookie, getRouterParam, type H3Event } from 'h3'
 import { verifySessionToken, sessionCookieName } from './session'
-import { canSite, isAdminRole, type Principal, type SitePerm } from './permissions'
+import { canDashboard, canSite, isAdminRole, type Principal, type SitePerm } from './permissions'
 import { readOwnerSync, readUsersSync } from './users'
 
 /**
@@ -32,7 +32,8 @@ export function getPrincipal(event: H3Event): Principal | null {
           uid: user.id,
           email: user.email,
           role: user.role,
-          sites: user.role === 'user' ? user.sites || {} : {}
+          sites: user.role === 'user' ? user.sites || {} : {},
+          dashboard: user.role === 'user' && user.dashboard === true
         }
       }
     }
@@ -65,6 +66,13 @@ export function requireAuth(event: H3Event): string {
 export const requireAdmin = (event: H3Event): Principal => {
   requireAuth(event)
   return getPrincipal(event)!
+}
+
+/** Dashboard data (summary, Docker stats): owner / admin, or a user with the Dashboard permission. */
+export function requireDashboard(event: H3Event): Principal {
+  const p = requireSession(event)
+  if (!canDashboard(p)) forbidden()
+  return p
 }
 
 export function requireOwner(event: H3Event): Principal {

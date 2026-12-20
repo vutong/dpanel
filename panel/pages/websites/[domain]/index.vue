@@ -30,13 +30,14 @@
         <div class="site-header-main">
           <h1>{{ site.domain }}</h1>
           <NuxtLink
-            v-if="runtimeInfo"
+            v-if="runtimeInfo && isAdmin"
             :to="`/help/runtimes/${runtimeInfo.id}`"
             :class="runtimeBadgeClass(site.runtime)"
             title="How this runtime works"
           >
             {{ runtimeInfo.label }}
           </NuxtLink>
+          <span v-else-if="runtimeInfo" :class="runtimeBadgeClass(site.runtime)">{{ runtimeInfo.label }}</span>
           <span v-else class="badge">{{ site.runtime || '—' }}</span>
           <span v-if="site.pendingDeleteAt" class="badge badge-pending">
             Pending delete — expires {{ formatDate(site.pendingDeleteExpiresAt || undefined) }}
@@ -292,7 +293,7 @@
         <p class="muted">
           Build a new release of <strong>{{ site?.domain }}</strong>, check health, then switch traffic.
           The running release stays up until the new one is healthy.
-          <NuxtLink to="/help/deploy">Help</NuxtLink>
+          <NuxtLink v-if="isAdmin" to="/help/deploy">Help</NuxtLink>
         </p>
         <div class="field">
           <label class="label" for="deploy-repo">Repository URL</label>
@@ -341,7 +342,7 @@
         <template v-else>
           <p class="muted">
             Current runtime of <strong>{{ site?.domain }}</strong>: <strong>{{ runtimeInfo?.label || site?.runtime }}</strong>.
-            <NuxtLink to="/help">Choose a runtime</NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/help">Choose a runtime</NuxtLink>
           </p>
           <div class="field">
             <label class="label" for="switch-runtime">New runtime</label>

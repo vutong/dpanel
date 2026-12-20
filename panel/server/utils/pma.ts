@@ -51,7 +51,7 @@ function principalForUid(uid: string): Principal | null {
   }
   const user = readUsersSync().find((u) => u.id === uid)
   if (!user || user.disabled) return null
-  return { uid: user.id, email: user.email, role: user.role, sites: user.role === 'user' ? user.sites || {} : {} }
+  return { uid: user.id, email: user.email, role: user.role, sites: user.role === 'user' ? user.sites || {} : {}, dashboard: user.dashboard === true }
 }
 
 /** Single use: the ticket is gone after the first call, valid or not. */

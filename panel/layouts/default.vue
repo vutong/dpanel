@@ -16,11 +16,13 @@
       </div>
 
       <nav class="nav">
-        <NuxtLink to="/" class="nav-section nav-section--link">
-          <AppIcon name="dashboard" :size="14" class="section-icon" />
-          Dashboard
-        </NuxtLink>
-        <hr class="nav-divider" aria-hidden="true" />
+        <template v-if="canDashboard">
+          <NuxtLink to="/" class="nav-section nav-section--link">
+            <AppIcon name="dashboard" :size="14" class="section-icon" />
+            Dashboard
+          </NuxtLink>
+          <hr class="nav-divider" aria-hidden="true" />
+        </template>
 
         <p class="nav-section">
           <AppIcon name="globe" :size="14" class="section-icon" />
@@ -34,7 +36,7 @@
             <AppIcon name="database" :size="14" class="section-icon" />
             MariaDB
           </p>
-          <SidebarNavLink to="/databases/create" icon="database-plus" label="Create database" />
+          <SidebarNavLink v-if="isAdmin" to="/databases/create" icon="database-plus" label="Create database" />
           <SidebarNavLink to="/databases" icon="database" label="List databases" />
           <SidebarNavLink to="/databases/phpmyadmin" icon="table" label="phpMyAdmin" />
         </template>
@@ -57,14 +59,16 @@
           <SidebarNavLink to="/settings/clamav" icon="scan" label="ClamAV" />
         </template>
 
-        <p class="nav-section">
-          <AppIcon name="help-circle" :size="14" class="section-icon" />
-          {{ t('nav.help.group') }}
-        </p>
-        <SidebarNavLink to="/help" icon="help-circle" :label="t('nav.help.choose')" exact />
-        <SidebarNavLink to="/help/runtimes" icon="layers" :label="t('nav.help.runtimes')" />
-        <SidebarNavLink to="/help/manifest" icon="file-code" :label="t('nav.help.manifest')" />
-        <SidebarNavLink to="/help/deploy" icon="rocket" :label="t('nav.help.deploy')" />
+        <template v-if="isAdmin">
+          <p class="nav-section">
+            <AppIcon name="help-circle" :size="14" class="section-icon" />
+            {{ t('nav.help.group') }}
+          </p>
+          <SidebarNavLink to="/help" icon="help-circle" :label="t('nav.help.choose')" exact />
+          <SidebarNavLink to="/help/runtimes" icon="layers" :label="t('nav.help.runtimes')" />
+          <SidebarNavLink to="/help/manifest" icon="file-code" :label="t('nav.help.manifest')" />
+          <SidebarNavLink to="/help/deploy" icon="rocket" :label="t('nav.help.deploy')" />
+        </template>
       </nav>
 
       <p v-if="me?.email" class="account" :title="me.email">
@@ -88,7 +92,7 @@ import { PanelPresenceKey } from '~/composables/usePanelPresence'
 
 const route = useRoute()
 const { t } = useI18n()
-const { me, isAdmin, canAny } = useAuthMe()
+const { me, isAdmin, canDashboard, canAny } = useAuthMe()
 const showNav = computed(() => route.path !== '/login')
 
 const presenceSections = computed<PanelPresenceSection[]>(() => {

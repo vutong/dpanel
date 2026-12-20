@@ -20,6 +20,8 @@ export type Principal = {
   role: PanelRole
   /** Only for role 'user'. */
   sites: SitePermMap
+  /** Role 'user' only: may open the dashboard (owner / admin always). */
+  dashboard?: boolean
 }
 
 export function isSitePerm(v: unknown): v is SitePerm {
@@ -28,6 +30,11 @@ export function isSitePerm(v: unknown): v is SitePerm {
 
 export function isAdminRole(role: PanelRole): boolean {
   return role === 'owner' || role === 'admin'
+}
+
+/** Dashboard (summary, Docker stats): owner / admin, or a user given the Dashboard permission. */
+export function canDashboard(p: Principal): boolean {
+  return isAdminRole(p.role) || p.dashboard === true
 }
 
 /** Normalize a permission map: lowercase domains, known perms only, `view` implied by any other. */

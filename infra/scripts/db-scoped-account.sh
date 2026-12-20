@@ -33,7 +33,9 @@ valid_account() { [[ "$1" =~ ^(dpu|dpi)_[a-z0-9]{4,40}$ ]]; }
 case "${ACTION}" in
   grant)
     valid_account "${ACCOUNT}" || die "Invalid account name"
-    password="$(openssl rand -hex 24)"
+    # No openssl in the panel image (node:alpine): read /dev/urandom directly.
+    password="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+    [[ "${password}" =~ ^[a-f0-9]{48}$ ]] || die "Could not generate a password"
     sql="CREATE USER IF NOT EXISTS '${ACCOUNT}'@'%' IDENTIFIED BY '${password}';
 ALTER USER '${ACCOUNT}'@'%' IDENTIFIED BY '${password}';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM '${ACCOUNT}'@'%';"
@@ -46,7 +48,9 @@ REVOKE ALL PRIVILEGES, GRANT OPTION FROM '${ACCOUNT}'@'%';"
       done
     fi
     sql+=$'\n'"FLUSH PRIVILEGES;"
-    printf '%s\n' "${sql}" | root_sql >/dev/null 2>&1 || die "Could not update MariaDB account"
+    if ! err="$(printf '%s\n' "${sql}" | root_sql 2>&1 >/dev/null)"; then
+      die "Could not update MariaDB account: $(printf '%s' "${err}" | tail -n 1 | tr -d '"\\' | head -c 200)"
+    fi
     echo "{\"ok\":true,\"user\":\"${ACCOUNT}\",\"password\":\"${password}\"}"
     ;;
   drop)

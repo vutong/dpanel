@@ -10,6 +10,8 @@ export type AuthMe = {
   email: string | null
   role: 'owner' | 'admin' | 'user' | null
   isAdmin: boolean
+  /** May open the dashboard (always true for owner / admin). */
+  dashboard: boolean
   sites: Record<string, SitePerm[]>
 }
 
@@ -17,6 +19,7 @@ export function useAuthMe() {
   const { data } = useNuxtData<AuthMe>('auth-me')
   const me = computed(() => data.value ?? null)
   const isAdmin = computed(() => !!me.value?.isAdmin)
+  const canDashboard = computed(() => isAdmin.value || !!me.value?.dashboard)
 
   function can(domain: string | null | undefined, perm: SitePerm): boolean {
     if (isAdmin.value) return true
@@ -30,5 +33,5 @@ export function useAuthMe() {
     return Object.values(me.value?.sites || {}).some((list) => list.includes(perm))
   }
 
-  return { me, isAdmin, can, canAny }
+  return { me, isAdmin, canDashboard, can, canAny }
 }

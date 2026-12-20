@@ -14,17 +14,19 @@
           Open phpMyAdmin →
         </a>
         <p v-else class="muted empty">Could not resolve phpMyAdmin URL.</p>
-        <p v-if="url" class="hint">
-          Signs in with your panel account.
-          <template v-if="!isAdmin">You only see the databases of your websites.</template>
-        </p>
+        <p v-if="pmaError" class="error">Could not open phpMyAdmin: {{ pmaError }}</p>
       </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-const { isAdmin } = useAuthMe()
+const route = useRoute()
+/** Reason set by infra/phpmyadmin/dpanel-signon.php when the sign-in failed. */
+const pmaError = computed(() => {
+  const v = route.query.pma_error
+  return typeof v === 'string' ? v.slice(0, 200) : ''
+})
 const { data, pending } = useFetch<{ url: string }>('/api/phpmyadmin')
 const url = computed(() => data.value?.url)
 const listLoading = computed(() => pending.value)
@@ -33,5 +35,5 @@ const listLoading = computed(() => pending.value)
 <style scoped>
 .muted { color: var(--muted); margin: 0.5rem 0 1rem; }
 .empty { margin: 0; }
-.hint { margin-top: 1rem; font-size: 0.85rem; color: var(--muted); }
+.error { margin: 1rem 0 0; color: var(--danger); font-size: var(--text-sm); }
 </style>

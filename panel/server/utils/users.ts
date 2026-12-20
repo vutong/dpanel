@@ -22,6 +22,8 @@ export type UserRecord = {
   sessionVersion: number
   /** Only used for role 'user'. */
   sites: SitePermMap
+  /** Role 'user' only: may open the dashboard. */
+  dashboard?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -117,6 +119,7 @@ export async function createUser(input: {
   password: unknown
   role: unknown
   sites?: unknown
+  dashboard?: unknown
 }): Promise<UserRecord> {
   const email = normalizeEmail(input.email)
   const password = String(input.password || '')
@@ -134,6 +137,7 @@ export async function createUser(input: {
     disabled: false,
     sessionVersion: 1,
     sites: role === 'user' ? normalizeSitePerms(input.sites) : {},
+    dashboard: role === 'user' && input.dashboard === true,
     createdAt: now,
     updatedAt: now
   }
@@ -143,7 +147,7 @@ export async function createUser(input: {
 
 export async function updateUser(
   id: string,
-  patch: { email?: unknown; password?: unknown; role?: unknown; disabled?: unknown; sites?: unknown }
+  patch: { email?: unknown; password?: unknown; role?: unknown; disabled?: unknown; sites?: unknown; dashboard?: unknown }
 ): Promise<{ user: UserRecord; accessChanged: boolean }> {
   const users = readUsersSync()
   const idx = users.findIndex((u) => u.id === id)
@@ -175,7 +179,13 @@ export async function updateUser(
   if (patch.sites !== undefined) {
     next.sites = normalizeSitePerms(patch.sites)
   }
-  if (next.role !== 'user') next.sites = {}
+  if (patch.dashboard !== undefined) {
+    next.dashboard = patch.dashboard === true
+  }
+  if (next.role !== 'user') {
+    next.sites = {}
+    next.dashboard = false
+  }
 
   const accessChanged =
     next.role !== prev.role ||

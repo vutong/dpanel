@@ -8,7 +8,7 @@
     <p class="page-desc">
       Machine credentials. Every key belongs to one website and only works for that site. Secrets are shown only
       once. Apps: put the env lines into an env group of the site (site page → Environment). CI: use a
-      <strong>Deploy</strong> key. <NuxtLink to="/help/deploy#site-keys">Help</NuxtLink>
+      <strong>Deploy</strong> key. <NuxtLink v-if="isAdmin" to="/help/deploy#site-keys">Help</NuxtLink>
     </p>
 
     <div v-if="listLoading" class="card table-wrap" aria-busy="true">
@@ -217,7 +217,7 @@ const { data, pending, refresh } = useFetch<{ keys: ApiKeyRow[] }>('/api/api-key
 const keys = computed(() => data.value?.keys ?? [])
 const listLoading = computed(() => pending.value)
 const { data: sitesData } = useFetch<{ sites: { domain: string; pendingDeleteAt?: string | null }[] }>('/api/websites')
-const { can } = useAuthMe()
+const { isAdmin, can } = useAuthMe()
 const siteOptions = computed(() =>
   (sitesData.value?.sites ?? [])
     .filter((s) => !s.pendingDeleteAt && can(s.domain, 'config'))

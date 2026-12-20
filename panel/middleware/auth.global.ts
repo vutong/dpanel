@@ -1,14 +1,15 @@
 import type { AuthMe, SitePerm } from '~/composables/useAuthMe'
 
-/** Pages a user (not owner / admin) may open, and the site permission each needs. */
+/** Pages a user (not owner / admin) may open, and the permission each needs. No Help, no Create database. */
 function userAllowed(path: string, me: AuthMe): boolean {
   const sites = me.sites || {}
   const any = (perm: SitePerm) => Object.values(sites).some((l) => l.includes(perm))
   const on = (domain: string, perm: SitePerm) => !!sites[domain.toLowerCase()]?.includes(perm)
 
-  if (path === '/' || path === '/websites' || path === '/settings/set-password') return true
-  if (path.startsWith('/help')) return true
+  if (path === '/websites' || path === '/settings/set-password') return true
+  if (path === '/') return me.dashboard
   if (path === '/settings/api-keys') return any('config')
+  if (path === '/databases/create') return false
   if (path.startsWith('/databases')) return any('database')
   if (path === '/websites/create') return false
   const m = path.match(/^\/websites\/([^/]+)(\/files)?\/?$/)
@@ -32,6 +33,6 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo('/login')
   }
   if (!data.value.isAdmin && !userAllowed(to.path, data.value)) {
-    return navigateTo(to.path === '/websites' ? '/' : '/websites')
+    return navigateTo('/websites')
   }
 })

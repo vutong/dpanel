@@ -6,7 +6,7 @@
         Values are stored encrypted and never shown in the list. Services choose groups in
         <code>dpanel.yml</code> (<code>services.&lt;name&gt;.env</code>; the Node runtime uses group <code>app</code>).
         The repo <code>.env</code> is loaded on each deploy; groups override it.
-        <NuxtLink to="/help/deploy#env">Help</NuxtLink>
+        <NuxtLink v-if="isAdmin" to="/help/deploy#env">Help</NuxtLink>
       </p>
 
       <div v-if="loading" aria-busy="true" class="env-body">
@@ -106,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+const { isAdmin } = useAuthMe()
 type EnvGroup = { name: string; exists: boolean; vars: string[]; usedBy: string[] }
 
 /** Same rule as GROUP_NAME_RE in server/utils/runtime/manifest.ts. */

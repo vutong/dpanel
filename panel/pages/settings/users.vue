@@ -8,7 +8,8 @@
     <p class="page-desc">
       Panel accounts. <strong>Owner</strong> (from install) and <strong>Admin</strong> can do everything.
       A <strong>User</strong> only sees the websites given below, with the chosen permissions per site. With
-      <em>Database</em> a user manages that site's databases and opens phpMyAdmin, seeing only those databases.
+      <em>Database</em> a user works with that site's databases (created by an admin) and opens phpMyAdmin, seeing
+      only those databases. Users cannot create databases or open Help; the dashboard only with <em>Dashboard</em>.
     </p>
 
     <PageAlert :message="msg" :success="ok" :alert-key="alertKey" @dismiss="clearAlert" />
@@ -69,6 +70,7 @@
               <span v-if="u.role === 'admin'" class="muted">All</span>
               <span v-else-if="!Object.keys(u.sites).length" class="muted">None</span>
               <span v-else :title="Object.keys(u.sites).join(', ')">{{ Object.keys(u.sites).length }} site(s)</span>
+              <span v-if="u.role === 'user' && u.dashboard" class="meta"> · Dashboard</span>
             </td>
             <td class="col-actions">
               <div class="actions">
@@ -127,6 +129,11 @@
         </div>
 
         <div v-if="form.role === 'user'" class="perm-block">
+          <h3>Panel</h3>
+          <label class="checkbox-label">
+            <input v-model="form.dashboard" type="checkbox" />
+            Dashboard — summary and container stats of their websites
+          </label>
           <h3>Websites &amp; permissions</h3>
           <div v-if="sitesPending" aria-busy="true">
             <span v-for="n in 3" :key="n" class="skeleton skeleton-row" style="display: block; margin: 0.35rem 0" />
@@ -183,6 +190,7 @@ type PanelUser = {
   role: 'admin' | 'user'
   disabled: boolean
   sites: Record<string, SitePerm[]>
+  dashboard?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -218,6 +226,7 @@ const form = reactive({
   password: '',
   role: 'user' as 'admin' | 'user',
   disabled: false,
+  dashboard: false,
   sites: {} as Record<string, SitePerm[]>
 })
 
@@ -228,7 +237,7 @@ function errMsg(e: unknown, fallback: string) {
 
 function openCreate() {
   editing.value = null
-  Object.assign(form, { email: '', password: '', role: 'user', disabled: false, sites: {} })
+  Object.assign(form, { email: '', password: '', role: 'user', disabled: false, dashboard: false, sites: {} })
   formError.value = ''
   formOpen.value = true
 }
@@ -240,6 +249,7 @@ function openEdit(u: PanelUser) {
     password: '',
     role: u.role,
     disabled: u.disabled,
+    dashboard: !!u.dashboard,
     sites: JSON.parse(JSON.stringify(u.sites || {}))
   })
   formError.value = ''
@@ -286,7 +296,8 @@ async function save() {
     const body: Record<string, unknown> = {
       email: form.email,
       role: form.role,
-      sites: form.role === 'user' ? form.sites : {}
+      sites: form.role === 'user' ? form.sites : {},
+      dashboard: form.role === 'user' && form.dashboard
     }
     if (form.password) body.password = form.password
     if (editing.value) {
