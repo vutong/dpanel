@@ -10,7 +10,8 @@
     <p class="page-desc">
       Cloudflare Tunnel (<code>cloudflared</code>) connects this server to Cloudflare without opening ports. In
       Cloudflare Zero Trust → Networks → Tunnels, create a tunnel and copy its token (or the whole
-      <code>cloudflared service install …</code> line). Route public hostnames to <code>http://localhost:80</code>.
+      <code>cloudflared service install …</code> line). Route each public hostname to <code>http://127.0.0.1:80</code> (HTTP, not HTTPS — Cloudflare handles SSL);
+      the hostname must match a website domain in dpanel.
       You can connect several tunnels, even from different Cloudflare accounts.
     </p>
 
