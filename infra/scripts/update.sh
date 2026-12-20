@@ -493,6 +493,9 @@ log "Rebuilding Docker services..."
 cd "${STACK_ROOT}"
 stack_compose build >> "${INSTALL_LOG}" 2>&1 || die "docker compose build failed"
 stack_compose up -d --remove-orphans >> "${INSTALL_LOG}" 2>&1 || die "docker compose up failed"
+# phpMyAdmin mounts single files (infra/phpmyadmin/*.php): a running container keeps the old file
+# after rsync replaced it, and `up -d` does not recreate it — restart so the new files are used.
+stack_compose restart phpmyadmin >> "${INSTALL_LOG}" 2>&1 || log "phpMyAdmin restart failed — run: docker compose restart phpmyadmin"
 
 export STACK_ROOT
 log "Waiting for panel container..."
