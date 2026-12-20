@@ -1,5 +1,5 @@
 import { getRequestIP } from 'h3'
-import { createSessionToken, sessionCookieName, SESSION_TTL_MS } from '../../utils/session'
+import { createSessionToken, panelSessionSecret, sessionCookieName, SESSION_TTL_MS } from '../../utils/session'
 import {
   assertLoginAllowed,
   clearLoginFailures,
@@ -28,6 +28,7 @@ export default defineEventHandler(async (event) => {
   if (!owner) {
     throw createError({ statusCode: 500, statusMessage: 'Auth not configured — run install.sh' })
   }
+  panelSessionSecret() // fail early (500) when PANEL_SESSION_SECRET is missing
 
   let claims: { uid: string; email: string; v: number } | null = null
   let disabled = false
@@ -61,8 +62,7 @@ export default defineEventHandler(async (event) => {
 
   clearLoginFailures(event, email)
 
-  const config = useRuntimeConfig()
-  setCookie(event, sessionCookieName(), createSessionToken(claims, config.sessionSecret), {
+  setCookie(event, sessionCookieName(), createSessionToken(claims, panelSessionSecret()), {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',

@@ -22,7 +22,8 @@ export default defineNuxtConfig({
   ssr: true,
   runtimeConfig: {
     stackRoot: process.env.STACK_ROOT || '/opt/stack',
-    sessionSecret: process.env.PANEL_SESSION_SECRET || 'change-me-in-production',
+    // No sessionSecret here: runtimeConfig is fixed at build time and the panel is built without
+    // .env. The secret is read from the container environment at runtime (server/utils/session.ts).
     public: {
       panelDomain: process.env.PANEL_DOMAIN || 'panel.local'
     }

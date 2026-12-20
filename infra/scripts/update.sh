@@ -444,7 +444,7 @@ fi
 
 # Session signing secret (panel sessions + phpMyAdmin signon). Missing → the panel fell back to a
 # public default; create one (signs everybody out once).
-if ! grep -qE '^PANEL_SESSION_SECRET=.+' "${STACK_ROOT}/.env"; then
+if ! grep -qE '^PANEL_SESSION_SECRET=.{16,}' "${STACK_ROOT}/.env" || grep -qE '^PANEL_SESSION_SECRET=change-me-in-production' "${STACK_ROOT}/.env"; then
   sed -i '/^PANEL_SESSION_SECRET=/d' "${STACK_ROOT}/.env"
   echo "PANEL_SESSION_SECRET=$(openssl rand -base64 32 2>/dev/null | tr -dc 'a-zA-Z0-9' | head -c 48)" >> "${STACK_ROOT}/.env"
   chmod 600 "${STACK_ROOT}/.env"

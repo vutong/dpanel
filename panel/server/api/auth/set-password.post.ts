@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs'
 import { requireSession } from '../../utils/auth-guard'
 import { changeOwnPassword, readOwnerSync, readUsersSync, verifyPasswordHash } from '../../utils/users'
-import { createSessionToken, sessionCookieName, SESSION_TTL_MS } from '../../utils/session'
+import { createSessionToken, panelSessionSecret, sessionCookieName, SESSION_TTL_MS } from '../../utils/session'
 
 /** Own password (any role). Other sessions of this account are signed out; this one stays. */
 export default defineEventHandler(async (event) => {
@@ -36,8 +36,7 @@ export default defineEventHandler(async (event) => {
 
   // Keep this browser signed in with the new session version.
   const v = p.uid === 'owner' ? readOwnerSync()?.sessionVersion || 0 : readUsersSync().find((u) => u.id === p.uid)?.sessionVersion || 0
-  const config = useRuntimeConfig()
-  setCookie(event, sessionCookieName(), createSessionToken({ uid: p.uid, email: p.email, v }, config.sessionSecret), {
+  setCookie(event, sessionCookieName(), createSessionToken({ uid: p.uid, email: p.email, v }, panelSessionSecret()), {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',

@@ -4,6 +4,7 @@ import { databasesForPrincipal } from './db-access'
 import { isAdminRole, type Principal } from './permissions'
 import { parseScriptJson, runScript } from './stack'
 import { readOwnerSync, readUsersSync } from './users'
+import { panelSessionSecret } from './session'
 
 /**
  * phpMyAdmin single sign-on (infra/phpmyadmin/dpanel-signon.php).
@@ -27,7 +28,7 @@ export function createPmaTicket(p: Principal): string {
 }
 
 export function pmaSharedSecret(): string {
-  const secret = String(useRuntimeConfig().sessionSecret || '')
+  const secret = panelSessionSecret()
   return createHash('sha256').update(`dpanel-pma:${secret}`).digest('hex')
 }
 

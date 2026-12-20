@@ -7,6 +7,20 @@ export function sessionCookieName() {
   return COOKIE
 }
 
+const PLACEHOLDER = 'change-me-in-production'
+
+/**
+ * Secret that signs panel sessions (and derives the phpMyAdmin redeem secret). Read from the
+ * container environment at runtime — PANEL_SESSION_SECRET in /opt/stack/.env (compose env_file) —
+ * never baked into the build. Production without it: fail closed (nobody can sign in).
+ */
+export function panelSessionSecret(): string {
+  const secret = String(process.env.PANEL_SESSION_SECRET || '').trim()
+  if (secret && secret !== PLACEHOLDER && secret.length >= 16) return secret
+  if (process.env.NODE_ENV !== 'production') return 'dpanel-dev-only-session-secret'
+  throw createError({ statusCode: 500, statusMessage: 'PANEL_SESSION_SECRET is missing or too short in /opt/stack/.env' })
+}
+
 /** Signed session payload. `uid` 'owner' = auth.json; else users.json id. `v` = sessionVersion. */
 export type SessionClaims = { uid: string; email: string; v: number; exp: number }
 

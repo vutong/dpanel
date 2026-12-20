@@ -1,5 +1,5 @@
 import { getCookie, getRouterParam, type H3Event } from 'h3'
-import { verifySessionToken, sessionCookieName } from './session'
+import { panelSessionSecret, verifySessionToken, sessionCookieName } from './session'
 import { canDashboard, canSite, isAdminRole, type Principal, type SitePerm } from './permissions'
 import { readOwnerSync, readUsersSync } from './users'
 
@@ -12,8 +12,13 @@ export function getPrincipal(event: H3Event): Principal | null {
   const cached = event.context.dpanelPrincipal as Principal | null | undefined
   if (cached !== undefined) return cached
 
-  const config = useRuntimeConfig()
-  const claims = verifySessionToken(getCookie(event, sessionCookieName()), config.sessionSecret)
+  let secret = ''
+  try {
+    secret = panelSessionSecret()
+  } catch {
+    /* no secret configured: nobody is signed in (login answers the reason) */
+  }
+  const claims = secret ? verifySessionToken(getCookie(event, sessionCookieName()), secret) : null
   let principal: Principal | null = null
   if (claims) {
     if (claims.uid === 'owner') {
