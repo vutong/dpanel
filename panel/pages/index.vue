@@ -48,7 +48,7 @@
           </p>
         </div>
       </NuxtLink>
-      <NuxtLink v-if="canAny('config')" to="/settings/api-keys" class="card stat-card">
+      <NuxtLink v-if="isAdmin" to="/settings/api-keys" class="card stat-card">
         <div class="stat-icon stat-icon-keys">
           <AppIcon name="key" :size="22" />
         </div>

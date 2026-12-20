@@ -70,9 +70,20 @@ export async function redeemPmaTicket(ticket: string): Promise<{ user: string; p
   }
 
   const dbs = (await databasesForPrincipal(p)).map((r) => String(r.name || '')).filter((n) => /^[a-zA-Z0-9_]+$/.test(n))
-  if (!dbs.length) throw createError({ statusCode: 403, statusMessage: 'No databases' })
-  const out = await runScript('db-scoped-account.sh', ['grant', pmaAccountName(p.uid), dbs.join(',')], 60_000)
-  const r = parseScriptJson<{ ok?: boolean; user?: string; password?: string; error?: string }>(out)
+  if (!dbs.length) {
+    throw createError({ statusCode: 403, statusMessage: 'No database belongs to your websites yet (ask an admin to create one)' })
+  }
+  let r: { ok?: boolean; user?: string; password?: string; error?: string }
+  try {
+    const out = await runScript('db-scoped-account.sh', ['grant', pmaAccountName(p.uid), dbs.join(',')], 60_000)
+    r = parseScriptJson<typeof r>(out)
+  } catch (e: unknown) {
+    // Script exits 1 with {"ok":false,"error":…} on stdout: show that reason, not a bare 500.
+    const msg = e instanceof Error ? e.message : String(e)
+    console.error('[pma-redeem] db-scoped-account.sh failed:', msg)
+    const m = msg.match(/"error":"([^"]*)"/)
+    throw createError({ statusCode: 500, statusMessage: (m?.[1] || msg || 'Could not prepare the MariaDB account').slice(0, 200) })
+  }
   if (!r.ok || !r.user || !r.password) {
     throw createError({ statusCode: 500, statusMessage: r.error || 'Could not prepare the MariaDB account' })
   }

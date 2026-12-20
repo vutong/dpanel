@@ -6,6 +6,9 @@
  * which answers the MariaDB login for this panel account; it is stored in the signon session and
  * phpMyAdmin logs in with it. Without a valid ticket the browser goes back to the panel, with the
  * reason in ?pma_error= so the panel page can show it.
+ *
+ * phpMyAdmin also sends the browser here (no ticket) when the MariaDB login failed: the reason is
+ * then in the signon session (PMA_single_signon_error_message).
  */
 declare(strict_types=1);
 
@@ -19,10 +22,38 @@ function dpanel_back(string $error = ''): void
     exit;
 }
 
+/** Open the signon session with the same storage as phpMyAdmin, or it would not find it. */
+function dpanel_session_start(): void
+{
+    $cfg = [];
+    foreach (['/etc/phpmyadmin/config.inc.php', __DIR__ . '/config.inc.php'] as $file) {
+        if (is_file($file)) {
+            @include $file;
+            break;
+        }
+    }
+    if (!empty($cfg['SessionSavePath'])) {
+        session_save_path((string) $cfg['SessionSavePath']);
+    }
+    session_set_cookie_params(['path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
+    session_name('DPanelSignon');
+    session_start();
+}
+
 $ticket = isset($_GET['t']) ? (string) $_GET['t'] : '';
 if ($ticket === '') {
-    // phpMyAdmin sends the browser here when its signon session is missing or expired.
-    dpanel_back();
+    $error = '';
+    if (isset($_COOKIE['DPanelSignon'])) {
+        dpanel_session_start();
+        if (!empty($_SESSION['PMA_single_signon_error_message'])) {
+            $error = 'MariaDB login failed for ' . (string) ($_SESSION['PMA_single_signon_user'] ?? '?')
+                . ': ' . strip_tags((string) $_SESSION['PMA_single_signon_error_message']);
+        }
+        // Never reuse a login phpMyAdmin rejected or logged out of.
+        $_SESSION = [];
+        session_destroy();
+    }
+    dpanel_back($error);
 }
 if (!preg_match('/^[a-f0-9]{64}$/', $ticket)) {
     dpanel_back('Invalid sign-in link');
@@ -53,22 +84,9 @@ if (!is_array($data) || empty($data['user']) || !isset($data['password'])) {
     dpanel_back($msg !== '' ? $msg : 'Sign-in was refused by the panel');
 }
 
-// Same session storage as phpMyAdmin itself, or it would not find the signon session.
-$cfg = [];
-foreach (['/etc/phpmyadmin/config.inc.php', __DIR__ . '/config.inc.php'] as $file) {
-    if (is_file($file)) {
-        @include $file;
-        break;
-    }
-}
-if (!empty($cfg['SessionSavePath'])) {
-    session_save_path((string) $cfg['SessionSavePath']);
-}
-
-session_set_cookie_params(['path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
-session_name('DPanelSignon');
-session_start();
+dpanel_session_start();
 session_regenerate_id(true);
+$_SESSION = [];
 $_SESSION['PMA_single_signon_user'] = (string) $data['user'];
 $_SESSION['PMA_single_signon_password'] = (string) $data['password'];
 $_SESSION['PMA_single_signon_host'] = 'mariadb';

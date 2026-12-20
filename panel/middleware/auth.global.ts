@@ -8,7 +8,7 @@ function userAllowed(path: string, me: AuthMe): boolean {
 
   if (path === '/websites' || path === '/settings/set-password') return true
   if (path === '/') return me.dashboard
-  if (path === '/settings/api-keys') return any('config')
+  if (path === '/settings/api-keys') return false
   if (path === '/databases/create') return false
   if (path.startsWith('/databases')) return any('database')
   if (path === '/websites/create') return false

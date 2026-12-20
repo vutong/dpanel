@@ -98,7 +98,7 @@
         </section>
 
         <!-- Site key -->
-        <section class="int-section">
+        <section v-if="isAdmin" class="int-section">
           <h3>Site API key</h3>
           <p class="hint">
             A key that only works for this site. <strong>Read &amp; Write</strong> lets the app call the panel API

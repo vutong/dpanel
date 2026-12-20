@@ -46,7 +46,7 @@
           Settings
         </p>
         <SidebarNavLink to="/settings/set-password" icon="lock" label="Set Password" />
-        <SidebarNavLink v-if="canAny('config')" to="/settings/api-keys" icon="key" label="API Keys" />
+        <SidebarNavLink v-if="isAdmin" to="/settings/api-keys" icon="key" label="API Keys" />
         <SidebarNavLink v-if="isAdmin" to="/settings/users" icon="users" label="Users" />
         <SidebarNavLink v-if="isAdmin" to="/settings/tunnels" icon="cloud" label="Tunnels" />
 

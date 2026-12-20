@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { requireDashboard } from '../../utils/auth-guard'
-import { filterBySite } from '../../utils/permissions'
+import { filterBySite, isAdminRole } from '../../utils/permissions'
 import { listApiKeys } from '../../utils/api-keys'
 import { domainSlug, stackRoot } from '../../utils/stack'
 import { isSitePendingDelete, isSiteSuspended, type SiteRecord } from '../../utils/sites'
@@ -49,7 +49,8 @@ export default defineEventHandler(async (event): Promise<DashboardSummary> => {
   // Users count only their own sites / databases / keys.
   const sites = filterBySite(principal, allSites, (s) => s.domain)
   const databases = filterBySite(principal, allDatabases, (d) => d.siteDomain, 'database')
-  const keys = filterBySite(principal, allKeys, (k) => k.siteDomain, 'config')
+  // API keys are owner / admin only.
+  const keys = isAdminRole(principal.role) ? allKeys : []
 
   const runtimeDir = join(panelDir, 'site-runtime')
   const apps = sites.filter((s) => (s?.domain || '').trim())
