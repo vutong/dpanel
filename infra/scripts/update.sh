@@ -5,6 +5,12 @@
 #   dpanel update --check      Compare local vs remote version only
 #   dpanel update --no-build   Sync infra/compose only, skip Nuxt rebuild
 #
+# Stages (each runs the newest script it can):
+#   1. fetch  — the installed update.sh clones the repo, then runs the DOWNLOADED update.sh
+#   2. sync   — downloaded script: snapshot for rollback, rsync into the stack, run phase 3
+#   3. apply  — stack's (new) update.sh: rebuild, docker up, health, nginx, panel check
+# From the snapshot on, any failure (or a panel that does not answer through nginx at the end)
+# restores the previous version with update-rollback.sh — see that file for what is saved.
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
@@ -12,11 +18,16 @@ INSTALL_LOG="${INSTALL_LOG:-/var/log/dpanel-update.log}"
 DPANEL_REPO="${DPANEL_REPO:-https://github.com/vutong/dpanel.git}"
 DPANEL_BRANCH="${DPANEL_BRANCH:-main}"
 RAW_REPO_BASE="${DPANEL_RAW_BASE:-https://raw.githubusercontent.com/vutong/dpanel}"
+BACKUP_ROOT="${STACK_ROOT}/data/update-backups"
+KEEP_BACKUPS=2
 
 CHECK_ONLY=0
 SKIP_BUILD=0
 SKIP_HEALTH_FIX=0
 SKIP_NGINX_RELOAD=0
+NO_ROLLBACK="${DPANEL_UPDATE_NO_ROLLBACK:-0}"
+# Passed on to the next stage (the parsing loop below consumes "$@").
+ORIG_ARGS=("$@")
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -24,16 +35,21 @@ while [[ $# -gt 0 ]]; do
     --no-build) SKIP_BUILD=1; shift ;;
     --no-health-fix) SKIP_HEALTH_FIX=1; shift ;;
     --no-nginx-reload) SKIP_NGINX_RELOAD=1; shift ;;
+    --no-rollback) NO_ROLLBACK=1; shift ;;
     -h|--help)
       cat <<'EOF'
-Usage: dpanel update [--check] [--no-build] [--no-health-fix] [--no-nginx-reload]
+Usage: dpanel update [--check] [--no-build] [--no-health-fix] [--no-nginx-reload] [--no-rollback]
 
-  Full update: sync → rebuild → docker up → health --fix → nginx-reload (once)
+  Full update: sync → rebuild → docker up → health --fix → nginx-reload (once) → panel check
+  On failure the previous version is restored automatically (snapshot in data/update-backups/).
 
   --check            Show installed vs latest version (no changes)
   --no-build         Sync files and containers only; skip Nuxt rebuild
   --no-health-fix    Skip automatic health --fix at end of update
   --no-nginx-reload  Skip nginx-reload (not recommended)
+  --no-rollback      Keep the half-updated state on failure (debugging)
+
+  Manual restore of the last snapshot: sudo dpanel update-rollback
 EOF
       exit 0
       ;;
@@ -45,12 +61,123 @@ log() {
   local line="[dpanel] $(date '+%Y-%m-%d %H:%M:%S') $*"
   # File + stderr once each (avoid tee — outer redirects would duplicate lines).
   printf '%s\n' "$line" >> "${INSTALL_LOG}" 2>/dev/null || true
-  printf '%s\n' "$line" >&2
+  printf '%s\n' "$line" >&2 2>/dev/null || true
 }
 
 die() {
   log "ERROR: $*"
   exit 1
+}
+
+# ——— rollback ———
+ROLLBACK_ARMED=0
+SNAPSHOT_DIR="${DPANEL_UPDATE_SNAPSHOT:-}"
+CLONE_TMP=""
+
+# EXIT trap of stages 2–3: remove the download; on failure restore the snapshot.
+# Exit codes: 3 = failed and rolled back, 4 = failed and rollback failed too.
+on_update_exit() {
+  local rc=$?
+  trap - EXIT
+  [[ -n "${CLONE_TMP}" ]] && rm -rf "${CLONE_TMP}"
+  if [[ "${rc}" -ne 0 && "${ROLLBACK_ARMED}" -eq 1 ]]; then
+    log "Update failed (exit ${rc}) — restoring the previous version…"
+    if INSTALL_LOG="${INSTALL_LOG}" bash "${SNAPSHOT_DIR}/rollback.sh" "${SNAPSHOT_DIR}"; then
+      log "Rolled back. The update did not apply; see ${INSTALL_LOG} for the cause."
+      exit 3
+    fi
+    log "ERROR: rollback did not finish — see ${INSTALL_LOG}; retry: sudo dpanel update-rollback"
+    exit 4
+  fi
+  exit "${rc}"
+}
+# Ctrl-C / SSH drop / kill: treat as a failure so the EXIT trap rolls back.
+on_update_signal() {
+  log "Interrupted by signal"
+  exit 130
+}
+
+# Stage 2, before anything in the stack changes. Small files are copied; the built panel is
+# hardlinked (update-panel.sh deletes and re-creates it, never edits files in place).
+take_snapshot() {
+  local src="$1" id snap project panel_app cid svc name img
+  id="$(date -u '+%Y%m%d-%H%M%S')"
+  snap="${BACKUP_ROOT}/${id}"
+  project="${COMPOSE_PROJECT_NAME:-dpanel}"
+  panel_app="${STACK_ROOT}/apps/${PANEL_DOMAIN}"
+  mkdir -p "${BACKUP_ROOT}"
+  chmod 700 "${BACKUP_ROOT}"
+  rm -rf "${snap}"
+  mkdir -p "${snap}/data"
+  log "Snapshot for rollback: ${snap#"${STACK_ROOT}"/}"
+
+  rsync -a \
+    --exclude '.git' --exclude 'node_modules' --exclude '.output' --exclude '.nuxt' \
+    --exclude '.env' --exclude 'data/' --exclude 'apps/' --exclude 'logs/' \
+    --exclude 'compose.d/' --exclude 'CREDENTIALS.txt' \
+    "${STACK_ROOT}/" "${snap}/code/" || return 1
+  cp -a "${STACK_ROOT}/.env" "${snap}/.env" || return 1
+  [[ -f "${STACK_ROOT}/CREDENTIALS.txt" ]] && { cp -a "${STACK_ROOT}/CREDENTIALS.txt" "${snap}/" || return 1; }
+  [[ -d "${STACK_ROOT}/compose.d" ]] && { cp -a "${STACK_ROOT}/compose.d" "${snap}/compose.d" || return 1; }
+  if [[ -d "${panel_app}" ]]; then
+    # Hardlinks need one filesystem; otherwise a real copy.
+    cp -al "${panel_app}" "${snap}/panel-app" 2>/dev/null \
+      || { rm -rf "${snap}/panel-app"; cp -a "${panel_app}" "${snap}/panel-app"; } || return 1
+  fi
+  for f in api-keys.json version.json; do
+    [[ -f "${STACK_ROOT}/data/panel/${f}" ]] && { cp -a "${STACK_ROOT}/data/panel/${f}" "${snap}/data/" || return 1; }
+  done
+  [[ -d "${STACK_ROOT}/data/panel/site-env" ]] && { cp -a "${STACK_ROOT}/data/panel/site-env" "${snap}/data/site-env" || return 1; }
+
+  # Images of the running stack; the tag keeps them from being pruned.
+  : > "${snap}/images.txt"
+  while read -r cid; do
+    [[ -n "${cid}" ]] || continue
+    read -r svc name img < <(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{.Image}}' "${cid}" 2>/dev/null) || continue
+    [[ -n "${svc}" && -n "${name}" && -n "${img}" ]] || continue
+    echo "${svc} ${name} ${img}" >> "${snap}/images.txt"
+    docker tag "${img}" "dpanel-rollback/${svc}:${id}" >/dev/null 2>&1 || true
+  done < <(docker ps -a -q --filter "label=com.docker.compose.project=${project}" 2>/dev/null)
+
+  cp -a "${src}/infra/scripts/update-rollback.sh" "${snap}/rollback.sh" || return 1
+  {
+    printf 'SNAP_STACK_ROOT=%q\n' "${STACK_ROOT}"
+    printf 'SNAP_PROJECT=%q\n' "${project}"
+    printf 'SNAP_PANEL_DOMAIN=%q\n' "${PANEL_DOMAIN}"
+    printf 'SNAP_VERSION=%q\n' "${LOCAL_VER:-unknown}"
+    printf 'SNAP_CREATED=%q\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  } > "${snap}/meta.env"
+  touch "${snap}/.complete"
+  SNAPSHOT_DIR="${snap}"
+}
+
+# After a successful update: keep the newest KEEP_BACKUPS snapshots (manual rollback).
+prune_snapshots() {
+  local d id
+  local -a all=()
+  [[ -d "${BACKUP_ROOT}" ]] || return 0
+  mapfile -t all < <(find "${BACKUP_ROOT}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
+  for d in "${all[@]:${KEEP_BACKUPS}}"; do
+    [[ "${d}" =~ ^[0-9]{8}-[0-9]{6}$ ]] || continue
+    id="${d}"
+    rm -rf "${BACKUP_ROOT:?}/${id}"
+    docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E "^dpanel-rollback/[^:]+:${id}\$" \
+      | xargs -r docker rmi >/dev/null 2>&1 || true
+  done
+}
+
+# Panel answers through nginx with its own Host header (the failure the update must catch).
+verify_panel() {
+  local i out
+  wait_for_dpanel_ready 120 >> "${INSTALL_LOG}" 2>&1 || return 1
+  for i in $(seq 1 30); do
+    out="$(curl -fsS --max-time 5 -H "Host: ${PANEL_DOMAIN}" http://127.0.0.1/api/ping 2>/dev/null || true)"
+    if printf '%s' "${out}" | grep -qE '"ok"[[:space:]]*:[[:space:]]*true'; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
 }
 
 [[ "${EUID:-0}" -eq 0 ]] || die "Run as root: sudo dpanel update"
@@ -64,13 +191,9 @@ PANEL_DOMAIN="${PANEL_DOMAIN:?PANEL_DOMAIN not set in .env}"
 DPANEL_REPO="${DPANEL_REPO:-https://github.com/vutong/dpanel.git}"
 DPANEL_BRANCH="${DPANEL_BRANCH:-main}"
 
-# Sites created before the runtime model (no data/panel/site-runtime/<slug>.json).
-# With the one-off migrate-legacy-sites.sh (argument: its path in the new code) the update goes on —
-# those sites are offline until `sudo dpanel migrate-legacy`. Without it: stop (D6), delete them first.
-LEGACY_MIGRATE_REL="infra/scripts/migrate-legacy-sites.sh"
-LEGACY_SITES_FOUND=0
+# Sites created before the runtime model (no data/panel/site-runtime/<slug>.json) cannot be
+# migrated (D6). Stop before any other step; the user deletes them first, then updates.
 check_legacy_sites() {
-  local migrate_script="${1:-}"
   local list
   [[ -f "${STACK_ROOT}/data/panel/sites.json" ]] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
@@ -91,13 +214,6 @@ for s in sites if isinstance(sites, list) else []:
 PY
 )"
   [[ -n "${list}" ]] || return 0
-  if [[ -n "${migrate_script}" && -f "${migrate_script}" ]]; then
-    LEGACY_SITES_FOUND=1
-    log "WARNING: these websites were created by an older dpanel — offline from this update until migrated:"
-    printf '%s\n' "${list}" | while IFS= read -r line; do log "${line}"; done
-    log "Files, databases and API keys are kept. After the update: sudo dpanel migrate-legacy --dry-run, then sudo dpanel migrate-legacy"
-    return 0
-  fi
   log "ERROR: these websites were created by an older dpanel and cannot be migrated:"
   printf '%s\n' "${list}" | while IFS= read -r line; do log "${line}"; done
   log "Delete them in the panel (Websites → Delete forever) or with: sudo bash ${STACK_ROOT}/infra/scripts/site-delete.sh <domain> --purge"
@@ -168,28 +284,28 @@ if [[ "${CHECK_ONLY}" -eq 1 ]]; then
   exit 0
 fi
 
+FIRST_STAGE=0
+[[ "${DPANEL_UPDATE_REEXEC:-}" != 1 && -z "${DPANEL_UPDATE_SRC:-}" ]] && FIRST_STAGE=1
+
 if [[ -n "${REMOTE_VER}" && -n "${LOCAL_VER}" && "${LOCAL_VER}" == "${REMOTE_VER}" ]]; then
-  log "Already at version ${LOCAL_VER}"
+  [[ "${FIRST_STAGE}" -eq 1 ]] && log "Already at version ${LOCAL_VER}"
   if [[ "${SKIP_BUILD}" -eq 1 ]]; then
     exit 0
   fi
-  log "Continuing (rebuild/restart requested)"
+  [[ "${FIRST_STAGE}" -eq 1 ]] && log "Continuing (rebuild/restart requested)"
 fi
 
-# Phase 1 checks after downloading (the new code decides whether migration is possible).
-if [[ "${DPANEL_UPDATE_REEXEC:-}" == 1 ]]; then
-  check_legacy_sites "${STACK_ROOT}/${LEGACY_MIGRATE_REL}"
-fi
+check_legacy_sites
 
-# Phase 1: download + rsync, then re-exec so build/nginx use the new scripts on disk.
-if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
+# Stage 1 (installed script): download, then hand over to the downloaded update.sh so the
+# snapshot / rollback logic is always the newest one.
+if [[ "${FIRST_STAGE}" -eq 1 ]]; then
   log "Update start — local ${LOCAL_VER:-?} → remote ${REMOTE_VER:-?}"
   log "Repo: ${DPANEL_REPO} (${DPANEL_BRANCH})"
   log "Log: ${INSTALL_LOG}"
 
   CLONE_TMP="$(mktemp -d)"
-  cleanup() { rm -rf "${CLONE_TMP}"; }
-  trap cleanup EXIT
+  trap 'rm -rf "${CLONE_TMP}"' EXIT
 
   export GIT_TERMINAL_PROMPT=0
   export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1000}"
@@ -197,8 +313,27 @@ if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
   log "Downloading source..."
   git clone --depth 1 --branch "${DPANEL_BRANCH}" "${DPANEL_REPO}" "${CLONE_TMP}" >> "${INSTALL_LOG}" 2>&1 \
     || die "git clone failed — check ${INSTALL_LOG}"
+  [[ -f "${CLONE_TMP}/infra/scripts/update.sh" && -f "${CLONE_TMP}/install.sh" ]] \
+    || die "Downloaded source has no infra/scripts/update.sh"
 
-  check_legacy_sites "${CLONE_TMP}/${LEGACY_MIGRATE_REL}"
+  trap - EXIT
+  export DPANEL_UPDATE_SRC="${CLONE_TMP}"
+  exec bash "${CLONE_TMP}/infra/scripts/update.sh" "${ORIG_ARGS[@]}"
+fi
+
+# Stage 2 (downloaded script): snapshot, rsync into the stack, then stage 3 from the stack.
+if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
+  CLONE_TMP="${DPANEL_UPDATE_SRC}"
+  [[ -d "${CLONE_TMP}" && -f "${CLONE_TMP}/install.sh" ]] || die "Invalid DPANEL_UPDATE_SRC"
+  trap on_update_exit EXIT
+  trap on_update_signal INT TERM HUP
+
+  if [[ "${NO_ROLLBACK}" == "1" ]]; then
+    log "WARNING: --no-rollback — a failed update stays half-applied"
+  else
+    take_snapshot "${CLONE_TMP}" || die "Could not create the rollback snapshot (disk full?) — nothing was changed"
+    ROLLBACK_ARMED=1
+  fi
 
   systemctl stop unattended-upgrades.service unattended-upgrades.timer 2>/dev/null || true
 
@@ -239,10 +374,22 @@ if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
     echo "DPANEL_BRANCH=${DPANEL_BRANCH}" >> "${STACK_ROOT}/.env"
   fi
 
-  trap - EXIT
+  trap - EXIT INT TERM HUP
   rm -rf "${CLONE_TMP}"
+  CLONE_TMP=""
   export DPANEL_UPDATE_REEXEC=1
-  exec bash "${STACK_ROOT}/infra/scripts/update.sh" "$@"
+  unset DPANEL_UPDATE_SRC
+  export DPANEL_UPDATE_SNAPSHOT="${SNAPSHOT_DIR}"
+  exec bash "${STACK_ROOT}/infra/scripts/update.sh" "${ORIG_ARGS[@]}"
+fi
+
+# Stage 3 (stack's new update.sh). Rollback stays armed until the panel answers at the end.
+trap on_update_exit EXIT
+trap on_update_signal INT TERM HUP
+if [[ "${NO_ROLLBACK}" != "1" && -n "${SNAPSHOT_DIR}" && -f "${SNAPSHOT_DIR}/.complete" && -f "${SNAPSHOT_DIR}/rollback.sh" ]]; then
+  ROLLBACK_ARMED=1
+elif [[ "${NO_ROLLBACK}" != "1" ]]; then
+  log "WARNING: no rollback snapshot (the installed update.sh predates rollback) — next updates will have one"
 fi
 
 NEW_VER="$(grep -E '^INSTALLER_VERSION=' "${STACK_ROOT}/install.sh" | head -1 | sed 's/^INSTALLER_VERSION="\(.*\)"$/\1/' || echo "${REMOTE_VER}")"
@@ -250,14 +397,6 @@ NEW_VER="$(grep -E '^INSTALLER_VERSION=' "${STACK_ROOT}/install.sh" | head -1 | 
 # shellcheck source=_helpers.sh
 source "${STACK_ROOT}/infra/scripts/_helpers.sh"
 ensure_python3 >> "${INSTALL_LOG}" 2>&1 || log "Warning: python3 not available — some scripts may fail"
-
-# One-off (remove with migrate-legacy-sites.sh): save global API keys before they are dropped
-# below, park old vhosts (their upstreams disappear and would make nginx -t fail).
-if [[ "${LEGACY_SITES_FOUND}" -eq 1 && -f "${STACK_ROOT}/${LEGACY_MIGRATE_REL}" ]]; then
-  log "Preparing legacy websites for migration..."
-  bash "${STACK_ROOT}/${LEGACY_MIGRATE_REL}" --prepare >> "${INSTALL_LOG}" 2>&1 \
-    || die "Legacy preparation failed — see ${INSTALL_LOG}"
-fi
 
 # MariaDB: only root — no default dpanel database/user (panel uses JSON files).
 if [[ -f "${STACK_ROOT}/.env" ]]; then
@@ -366,8 +505,15 @@ fi
 
 run_nginx_reload
 
+# Last gate: the panel must answer through nginx (a stack that "updated" but serves no panel
+# is a failed update — roll back).
+log "Checking the panel through nginx…"
+verify_panel || die "Panel does not answer on http://${PANEL_DOMAIN}/api/ping after the update"
+
+ROLLBACK_ARMED=0
+prune_snapshots || true
+
 log "Update complete — version ${NEW_VER:-${REMOTE_VER:-?}}"
 log "Panel: http://${PANEL_DOMAIN}"
-if [[ "${LEGACY_SITES_FOUND}" -eq 1 && -f "${STACK_ROOT}/${LEGACY_MIGRATE_REL}" ]]; then
-  log "NEXT: legacy websites are offline — run: sudo dpanel migrate-legacy --dry-run, then sudo dpanel migrate-legacy"
-fi
+[[ -n "${SNAPSHOT_DIR}" ]] && log "Previous version kept for: sudo dpanel update-rollback ($(basename "${SNAPSHOT_DIR}"))"
+exit 0

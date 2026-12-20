@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { readSiteResources } from '../site-resources'
@@ -32,12 +32,13 @@ import {
   readPendingDeploy,
   readPlan,
   readRuntimeState,
+  siteRuntimeSubdir,
   writePendingDeploy,
   writePlan,
   writeRuntimeState
 } from './state'
 import { GIT_REF_RE, IMAGE_TAG_RE } from './webhook'
-import { isRuntimeId } from '../../../utils/runtimes'
+import { getRuntimeInfo, isRuntimeId } from '../../../utils/runtimes'
 import type { DeploySource, ManifestError, Plan, RuntimeId } from './types'
 
 const execFileAsync = promisify(execFile)
@@ -162,6 +163,33 @@ function snapshotRepoDotenv(appDir: string, plan: Plan): RepoDotenv {
   }
 }
 
+type BuildPlanResult = { ok: true; plan: Plan } | { ok: false; message: string; errors: ManifestError[] }
+
+/** Step 2: preset (node, php) or dpanel.yml → plan for `input.appDir`. Warnings go to the deploy log. */
+function buildPlan(domain: string, runtime: RuntimeId, input: PlanInput): BuildPlanResult {
+  let result: { ok: true; plan: Plan } | { ok: false; errors: ManifestError[] }
+  if (runtime === 'node') result = nodePresetPlan(input)
+  else if (runtime === 'php') result = phpPresetPlan(input)
+  else {
+    const read = readManifestText(input.appDir)
+    if ('error' in read) return { ok: false, message: read.error, errors: [{ path: '', message: read.error }] }
+    const parsed = parseManifest(read.text, makeRepoPathChecker(input.appDir))
+    for (const w of parsed.warnings) appendSiteOpLog(domain, 'deploy', `  ! ${w.path}: ${w.message}`)
+    if (!parsed.ok) {
+      return { ok: false, message: `dpanel.yml has ${parsed.errors.length} error(s)`, errors: parsed.errors }
+    }
+    if (parsed.manifest.runtime !== runtime) {
+      const msg = `Site runtime is ${runtime} but dpanel.yml says ${parsed.manifest.runtime}`
+      return { ok: false, message: msg, errors: [{ path: 'runtime', message: msg }] }
+    }
+    result = planFromManifest(parsed.manifest, input)
+  }
+  if (!result.ok) {
+    return { ok: false, message: `Configuration has ${result.errors.length} error(s)`, errors: result.errors }
+  }
+  return result
+}
+
 async function failDeploy(domain: string, runtime: RuntimeId, message: string, errors: ManifestError[] = []): Promise<void> {
   if (errors.length) {
     const state = await readRuntimeState(domain, runtime)
@@ -173,9 +201,14 @@ async function failDeploy(domain: string, runtime: RuntimeId, message: string, e
   writeSiteOpStatus(domain, 'deploy', 'error', message)
 }
 
-async function runDeploy(domain: string, req: DeployRequest & { ref: string | null; tag: string | null }): Promise<void> {
+async function runDeploy(
+  domain: string,
+  req: DeployRequest & { ref: string | null; tag: string | null },
+  opts: { continueLog?: string } = {}
+): Promise<void> {
   markInProcessOp(domain, true)
-  const logPath = beginRuntimeOp(domain, 'deploy', 'Starting deploy…')
+  // Runtime switch continues its own op: same log, no new "Starting deploy…".
+  const logPath = opts.continueLog ?? beginRuntimeOp(domain, 'deploy', 'Starting deploy…')
   let runtime: RuntimeId = 'docker'
   try {
     const site = await getSite(domain)
@@ -234,30 +267,9 @@ async function runDeploy(domain: string, req: DeployRequest & { ref: string | nu
       now
     }
 
-    let result: { ok: true; plan: Plan } | { ok: false; errors: ManifestError[] }
-    if (runtime === 'node') result = nodePresetPlan(input)
-    else if (runtime === 'php') result = phpPresetPlan(input)
-    else {
-      const read = readManifestText(appDir)
-      if ('error' in read) {
-        await failDeploy(domain, runtime, read.error, [{ path: '', message: read.error }])
-        return
-      }
-      const parsed = parseManifest(read.text, makeRepoPathChecker(appDir))
-      for (const w of parsed.warnings) appendSiteOpLog(domain, 'deploy', `  ! ${w.path}: ${w.message}`)
-      if (!parsed.ok) {
-        await failDeploy(domain, runtime, `dpanel.yml has ${parsed.errors.length} error(s)`, parsed.errors)
-        return
-      }
-      if (parsed.manifest.runtime !== runtime) {
-        const msg = `Site runtime is ${runtime} but dpanel.yml says ${parsed.manifest.runtime}`
-        await failDeploy(domain, runtime, msg, [{ path: 'runtime', message: msg }])
-        return
-      }
-      result = planFromManifest(parsed.manifest, input)
-    }
+    const result = buildPlan(domain, runtime, input)
     if (!result.ok) {
-      await failDeploy(domain, runtime, `Configuration has ${result.errors.length} error(s)`, result.errors)
+      await failDeploy(domain, runtime, result.message, result.errors)
       return
     }
     const plan = result.plan
@@ -415,6 +427,150 @@ export async function applyActiveRelease(domain: string) {
     throw createError({ statusCode: 409, statusMessage: 'Nothing deployed yet — click Deploy' })
   }
   return requestRollback(domain, state.activeRelease, 'apply')
+}
+
+// ——— change runtime (decision-log: "Đổi runtime") ———
+
+export type RuntimeSwitchResult = DeployRequestResult & { runtime: RuntimeId }
+
+/**
+ * Change the runtime of a site = remove the old runtime, deploy the new one. No rollback to the
+ * old runtime. Order: fetch the code into a staging checkout and check the new configuration there
+ * (nothing of the running site is touched if that fails), then site-runtime-switch.sh removes the
+ * old containers / images / releases and replaces apps/<domain>/ with the checkout, then a normal
+ * deploy runs in the same op. Needs a GitHub repository (the code is downloaded again).
+ */
+export async function requestRuntimeSwitch(
+  domain: string,
+  req: { runtime: unknown; tag?: unknown }
+): Promise<RuntimeSwitchResult> {
+  const site = await getSite(domain)
+  if (isSitePendingDelete(site) || isSiteSuspended(site)) {
+    throw createError({ statusCode: 409, statusMessage: 'Site is suspended or pending delete' })
+  }
+  if (!site.githubUrl) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Changing runtime downloads the code again from GitHub — set a repository first (Deploy → Repository URL)'
+    })
+  }
+  const current = await siteRuntime(domain)
+  const info = getRuntimeInfo(typeof req.runtime === 'string' ? req.runtime : '')
+  if (!info || !info.available) {
+    throw createError({ statusCode: 400, statusMessage: 'Choose an available runtime (see Help → Choose a runtime)' })
+  }
+  if (info.id === current) throw createError({ statusCode: 409, statusMessage: `This site already uses ${info.label}` })
+  const { tag } = validateDeployRequest({ tag: req.tag })
+  if (info.id === 'image' && !tag) {
+    throw createError({ statusCode: 400, statusMessage: 'The image runtime needs an image tag' })
+  }
+  if (await siteOpRunning(domain)) {
+    throw createError({ statusCode: 409, statusMessage: 'Another operation is running for this site' })
+  }
+  if (await readPendingDeploy(domain)) {
+    throw createError({ statusCode: 409, statusMessage: 'A deploy is queued for this site — wait until it has run' })
+  }
+  markInProcessOp(domain, true)
+  const logPath = beginRuntimeOp(domain, 'deploy', `Changing runtime to ${info.label}…`)
+  void runRuntimeSwitch(domain, current, info.id, tag, logPath)
+  return { accepted: true, queued: false, op: 'deploy', runtime: info.id }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    const st = lstatSync(path)
+    return st.isDirectory() && !st.isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+async function runRuntimeSwitch(
+  domain: string,
+  from: RuntimeId,
+  to: RuntimeId,
+  tag: string | null,
+  logPath: string
+): Promise<void> {
+  const stage = join(siteRuntimeSubdir(domain), 'switch-src')
+  let handedOver = false
+  try {
+    const site = await getSite(domain)
+    appendSiteOpLog(domain, 'deploy', `change runtime of ${domain}: ${from} → ${to}`)
+    await rm(stage, { recursive: true, force: true })
+
+    // 1 — fresh code into the staging checkout. The running site is not touched yet.
+    writeSiteOpStatus(domain, 'deploy', 'running', 'Fetching code…')
+    try {
+      const { record, created } = await ensureDeployKey(domain)
+      if (created) {
+        appendSiteOpLog(domain, 'deploy', `Created a deploy key (${record.fingerprint}) — for a private repository add it on GitHub: site → Integrations → Deploy key`)
+      }
+    } catch (e: unknown) {
+      appendSiteOpLog(domain, 'deploy', `Deploy key not available (${e instanceof Error ? e.message : 'error'}) — public repositories still work`)
+    }
+    const env: Record<string, string> = { DPANEL_GIT_DIR: stage }
+    if (site.branch) env.DPANEL_GIT_BRANCH = site.branch
+    if ((await runScriptToLog('site-git-sync.sh', [domain, ''], logPath, env)) !== 0) {
+      await failDeploy(domain, from, 'git fetch / checkout failed — nothing was changed, the site keeps running')
+      return
+    }
+    const commit = await gitHead(stage)
+
+    // 2 — check the new configuration on the staging checkout.
+    writeSiteOpStatus(domain, 'deploy', 'running', 'Checking configuration…')
+    const state = await readRuntimeState(domain, from)
+    const resources = await readSiteResources(domain)
+    const now = new Date()
+    const input: PlanInput = {
+      domain,
+      slug: fileSlug(domain),
+      nameSlug: state.nameSlug,
+      stackRoot: stackRoot(),
+      appDir: stage,
+      release: releaseId(now, to === 'image' ? tag : commit),
+      commit,
+      tag,
+      ceiling: { memoryMb: resources.memoryMb, cpuLimit: resources.cpuLimit },
+      now
+    }
+    const unchanged = ' — nothing was changed, the site keeps running'
+    const result = buildPlan(domain, to, input)
+    if (!result.ok) {
+      await failDeploy(domain, from, result.message + unchanged, result.errors)
+      return
+    }
+    if (to === 'php' && !isDirectory(join(stage, 'public'))) {
+      const msg = 'The PHP runtime serves public/ — the repository has no public/ folder'
+      await failDeploy(domain, from, msg + unchanged, [{ path: 'public/', message: msg }])
+      return
+    }
+    const dotenv = snapshotRepoDotenv(stage, result.plan)
+    if ('error' in dotenv) {
+      await failDeploy(domain, from, dotenv.error + unchanged, [{ path: '.env', message: dotenv.error }])
+      return
+    }
+    appendSiteOpLog(domain, 'deploy', `Configuration for ${to} is valid${commit ? ` (commit ${commit.slice(0, 7)})` : ''} — removing the old runtime`)
+
+    // 3 — remove the old runtime, move the checkout into apps/<domain>/, record the new runtime.
+    writeSiteOpStatus(domain, 'deploy', 'running', 'Removing the old runtime…')
+    if ((await runScriptToLog('site-runtime-switch.sh', [domain, to], logPath)) !== 0) {
+      await failDeploy(domain, from, 'Removing the old runtime failed — see log. The site may be offline: fix the cause, then Deploy')
+      return
+    }
+
+    // 4 — normal deploy of the same commit, in the same op / log.
+    handedOver = true
+    await runDeploy(domain, { ref: commit, tag, source: 'panel' }, { continueLog: logPath })
+  } catch (e: unknown) {
+    await failDeploy(domain, from, e instanceof Error ? e.message : 'Changing runtime failed')
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => {})
+    if (!handedOver) {
+      markInProcessOp(domain, false)
+      void runPendingIfAny(domain)
+    }
+  }
 }
 
 /** Panel start: run requests that were queued when the panel restarted (server/plugins). */

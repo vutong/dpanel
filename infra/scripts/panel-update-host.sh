@@ -37,7 +37,9 @@ trap on_exit EXIT
 system_update_status_write "running" "Downloading & applying update…" || true
 
 # update.sh appends to INSTALL_LOG (this file) and prints to stderr for the terminal.
-if bash "${STACK_ROOT}/infra/scripts/update.sh"; then
+rc=0
+bash "${STACK_ROOT}/infra/scripts/update.sh" || rc=$?
+if [[ "${rc}" -eq 0 ]]; then
   OP_FINALIZED=1
   system_update_status_write "ok" "Update complete — panel may have restarted briefly"
   echo "[dpanel] $(date '+%Y-%m-%d %H:%M:%S') Update complete" | tee -a "${LOG}" >&2
@@ -45,4 +47,9 @@ if bash "${STACK_ROOT}/infra/scripts/update.sh"; then
   exit 0
 fi
 
-die "dpanel update failed — see log"
+# update.sh: 3 = failed and the previous version was restored, 4 = rollback failed too.
+case "${rc}" in
+  3) die "Update failed — the previous version was restored. See log for the cause" ;;
+  4) die "Update failed and the rollback did not finish — run over SSH: sudo dpanel update-rollback" ;;
+  *) die "dpanel update failed — see log" ;;
+esac

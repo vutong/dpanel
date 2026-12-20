@@ -557,6 +557,30 @@ def cmd_init_state(domain, runtime):
     write_state(domain, st)
 
 
+def cmd_reset_state(domain, runtime):
+    """Runtime switch (site-runtime-switch.sh): empty state for the new runtime, same nameSlug.
+
+    nameSlug is kept so the Database access network (dpsite-<ns>-db) and container names stay.
+    """
+    if runtime not in RUNTIMES:
+        die("unknown runtime")
+    old = read_json(state_path(domain), {}) or {}
+    ns = old.get("nameSlug") if isinstance(old, dict) else None
+    st = {
+        "version": 1,
+        "runtime": runtime,
+        "nameSlug": ns or name_slug(domain),
+        "activeRelease": None,
+        "activeColor": None,
+        "activeUpstream": None,
+        "activeStaticRoot": None,
+        "activeStaticSpa": False,
+        "releases": [],
+        "lastErrors": [],
+    }
+    write_state(domain, st)
+
+
 def cmd_active_limits(domain):
     """container memoryMb cpus for the active release (site-resources-apply.sh → docker update)."""
     st = read_json(state_path(domain), {})
@@ -641,6 +665,7 @@ def main(argv):
         "wait-http": (cmd_wait_http, 4),
         "name-slug": (cmd_name_slug, 1),
         "init-state": (cmd_init_state, 2),
+        "reset-state": (cmd_reset_state, 2),
         "active-limits": (cmd_active_limits, 1),
         "release-images": (cmd_release_images, 1),
         "settings-get": (cmd_settings_get, 2),

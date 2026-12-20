@@ -103,6 +103,11 @@
             <span class="tile-title">Fix permissions</span>
             <span class="tile-desc">Repair owner/mode after FTP or manual upload</span>
           </button>
+          <button type="button" class="tile" :disabled="busy" @click="openSwitch">
+            <AppIcon name="cpu" :size="22" />
+            <span class="tile-title">Change runtime</span>
+            <span class="tile-desc">{{ site.githubUrl ? 'Remove this runtime, deploy fresh from GitHub' : 'Needs a GitHub repository' }}</span>
+          </button>
         </div>
       </section>
 
@@ -321,6 +326,77 @@
       </div>
     </div>
 
+    <div v-if="switchOpen" class="modal-backdrop" @click.self="!busy && (switchOpen = false)">
+      <div class="modal card" role="dialog" aria-labelledby="switch-title">
+        <h2 id="switch-title">Change runtime</h2>
+        <template v-if="!site?.githubUrl">
+          <p class="muted">
+            Changing runtime downloads the code again from GitHub. Set a repository first:
+            <a href="#" @click.prevent="openDeployFromSwitch">Deploy → Repository URL</a>.
+          </p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" @click="switchOpen = false">Close</button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="muted">
+            Current runtime of <strong>{{ site?.domain }}</strong>: <strong>{{ runtimeInfo?.label || site?.runtime }}</strong>.
+            <NuxtLink to="/help">Choose a runtime</NuxtLink>
+          </p>
+          <div class="field">
+            <label class="label" for="switch-runtime">New runtime</label>
+            <select id="switch-runtime" v-model="switchRuntime" class="select">
+              <option value="" disabled>Choose…</option>
+              <option v-for="r in switchOptions" :key="r.id" :value="r.id">{{ r.selectLabel }}</option>
+            </select>
+            <p v-if="switchRequirement" class="muted switch-hint">{{ switchRequirement }}</p>
+          </div>
+          <div v-if="switchRuntime === 'image'" class="field">
+            <label class="label" for="switch-tag">Image tag</label>
+            <input id="switch-tag" v-model="switchTag" class="input" placeholder="e.g. 1.4.2 or a commit sha" autocomplete="off" />
+          </div>
+          <div class="alert alert-warn switch-warn">
+            <strong>This cannot be undone.</strong>
+            <ul class="delete-list">
+              <li>
+                The code in <code>apps/{{ site?.domain }}/</code> on the server is <strong>deleted</strong> and
+                downloaded again from GitHub ({{ site?.branch || 'default branch' }}). Files that are not in git are lost:
+                <code>.env</code>, uploads (<code>wp-content/uploads</code>, <code>storage/app/public</code>), files
+                changed with the File manager or FTP.
+              </li>
+              <li>All containers, images and releases of the current runtime are removed — no Rollback to it.</li>
+              <li>The site is offline while the new runtime builds. If the build or health check fails, it stays offline until a Deploy succeeds.</li>
+            </ul>
+          </div>
+          <p class="muted">
+            Checked first, with nothing removed if it fails: the repository can be fetched and has the files the
+            new runtime needs. Kept: databases, env groups, deploy key, webhook, site API keys, public domains,
+            resources and declared volumes.
+          </p>
+          <div class="field">
+            <label class="label" for="switch-confirm">
+              Type <code>{{ site?.domain }}</code> to confirm
+            </label>
+            <input
+              id="switch-confirm"
+              v-model="switchConfirm"
+              class="input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="site?.domain"
+            />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" :disabled="busy" @click="switchOpen = false">Cancel</button>
+            <button type="button" class="btn btn-danger" :disabled="!switchReady || busy" @click="confirmSwitch">
+              Delete code &amp; change runtime
+            </button>
+          </div>
+        </template>
+      </div>
+    </div>
+
     <div v-if="suspendOpen" class="modal-backdrop" @click.self="!busy && (suspendOpen = false)">
       <div class="modal card" role="dialog" aria-labelledby="suspend-title">
         <h2 id="suspend-title">Suspend website</h2>
@@ -491,6 +567,29 @@ const deployOpen = ref(false)
 const deployGithubUrl = ref('')
 const deployBranch = ref('')
 const deployRef = ref('')
+const switchOpen = ref(false)
+const switchRuntime = ref('')
+const switchTag = ref('')
+const switchConfirm = ref('')
+const switchOptions = computed(() => availableRuntimes().filter((r) => r.id !== site.value?.runtime))
+const SWITCH_NEEDS: Record<string, string> = {
+  node: 'Needs package.json in the repository (built with the Node preset).',
+  php: 'Needs a public/ folder in the repository (nginx serves public/).',
+  docker: 'Needs dpanel.yml with runtime: docker in the repository.',
+  compose: 'Needs dpanel.yml with runtime: compose in the repository.',
+  image: 'Needs dpanel.yml with runtime: image in the repository, and an image tag.',
+  static: 'Needs dpanel.yml with runtime: static in the repository.'
+}
+const switchRequirement = computed(() => SWITCH_NEEDS[switchRuntime.value] || '')
+const switchReady = computed(() => {
+  const expected = site.value?.domain?.trim().toLowerCase() || ''
+  return (
+    !!switchRuntime.value &&
+    (switchRuntime.value !== 'image' || !!switchTag.value.trim()) &&
+    expected.length > 0 &&
+    switchConfirm.value.trim().toLowerCase() === expected
+  )
+})
 const deleteOpen = ref(false)
 const suspendOpen = ref(false)
 const unsuspendOpen = ref(false)
@@ -578,6 +677,38 @@ async function confirmDeploy() {
   }
 }
 
+function openSwitch() {
+  switchRuntime.value = ''
+  switchTag.value = ''
+  switchConfirm.value = ''
+  switchOpen.value = true
+  clearAlert()
+}
+
+function openDeployFromSwitch() {
+  switchOpen.value = false
+  openDeploy()
+}
+
+async function confirmSwitch() {
+  if (!site.value || !switchReady.value) return
+  clearAlert()
+  try {
+    await $fetch(`/api/websites/${encodeURIComponent(site.value.domain)}/runtime-switch`, {
+      method: 'POST',
+      body: {
+        runtime: switchRuntime.value,
+        tag: switchRuntime.value === 'image' ? switchTag.value.trim() : undefined,
+        confirm: switchConfirm.value.trim()
+      }
+    })
+    switchOpen.value = false
+    startStream('deploy')
+  } catch (e: unknown) {
+    showAlert(errorText(e, 'Could not change runtime'), false)
+  }
+}
+
 async function applyNow() {
   if (!site.value) return
   clearAlert()
@@ -609,6 +740,7 @@ function onStreamClose() {
   busy.value = false
   streamOp.value = null
   streamResume.value = false
+  void refresh() // runtime may have changed (Change runtime)
   void reloadRuntime()
 }
 
@@ -616,6 +748,7 @@ function onStreamDone(payload: { ok: boolean; message: string }) {
   busy.value = false
   if (payload.ok) streamOp.value = null
   showAlert(payload.message, payload.ok)
+  void refresh()
   void reloadRuntime()
 }
 
@@ -993,6 +1126,15 @@ a.tile {
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 1rem;
+}
+.switch-hint {
+  margin: 0.4rem 0 0;
+}
+.switch-warn {
+  margin-top: 1rem;
+}
+.switch-warn .delete-list {
+  margin-bottom: 0;
 }
 .delete-list {
   margin: 0.75rem 0;

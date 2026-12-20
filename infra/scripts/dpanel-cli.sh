@@ -38,8 +38,8 @@ Update
                              One command: sync, rebuild, health --fix, nginx-reload (sudo)
   update-check               Compare installed vs latest version (sudo)
   update-panel               Rebuild panel UI only — no git pull (sudo)
-  migrate-legacy [--dry-run] [domain…]
-                             One-off: move websites of an older dpanel to the new runtime (sudo)
+  update-rollback [id]       Restore the stack saved before the last update (sudo)
+                             (automatic when an update fails)
   deploy                     docker compose build && up -d
 
 Services
@@ -112,12 +112,25 @@ case "${CMD}" in
     ensure_update_script
     exec bash "${STACK_ROOT}/infra/scripts/update.sh" "${@:2}"
     ;;
-  migrate-legacy)
-    # One-off: websites of a pre-runtime dpanel → runtime model (infra/scripts/migrate-legacy-sites.sh).
-    require_root migrate-legacy
-    mig="${STACK_ROOT}/infra/scripts/migrate-legacy-sites.sh"
-    [[ -f "${mig}" ]] || { echo "[dpanel] Nothing to migrate (migration script is not part of this version)" >&2; exit 1; }
-    exec bash "${mig}" "${@:2}"
+  update-rollback)
+    require_root update-rollback
+    backups="${STACK_ROOT}/data/update-backups"
+    if [[ -n "${2:-}" ]]; then
+      [[ "${2}" =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "[dpanel] Snapshot id looks like 20261220-031500" >&2; exit 1; }
+      snap="${backups}/${2}"
+    else
+      snap=""
+      for d in $(find "${backups}" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*-[0-9]*' 2>/dev/null | sort -r); do
+        if [[ -f "${d}/.complete" ]]; then snap="${d}"; break; fi
+      done
+    fi
+    if [[ -z "${snap}" || ! -f "${snap}/.complete" ]]; then
+      echo "[dpanel] No update snapshot found in ${backups}" >&2
+      ls -1 "${backups}" 2>/dev/null >&2 || true
+      exit 1
+    fi
+    echo "[dpanel] Restoring the stack from snapshot $(basename "${snap}")…" >&2
+    exec bash "${snap}/rollback.sh" "${snap}"
     ;;
   update-check|update-check-only)
     require_root update-check

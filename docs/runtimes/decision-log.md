@@ -78,6 +78,12 @@ Việc nhỏ hiển nhiên (đặt tên, chia file) không ghi ở đây.
 
 ## Đã trả lời
 
+### Q9: đổi runtime của một site
+- Tình huống: cần nút đổi runtime ở trang site → Deploy. Runtime nằm ở 3 chỗ (`sites.json`, `site-runtime/<slug>.json`, plan của release); chỉ đổi `sites.json` rồi Deploy thì vhost bị ghi sai kiểu (`site_write_vhost` đọc `state.runtime` cũ), container runtime cũ không bị dừng (sang PHP / static), và rollback lẫn runtime.
+- Các hướng: (A) xóa runtime cũ rồi deploy runtime mới; (B) deploy runtime mới song song, ổn rồi mới xóa cũ; (C) clone sang site mới rồi đổi domain.
+- Trả lời: (A), có kiểm tra cấu hình trước khi xóa, và xóa code trên server rồi tải lại từ GitHub.
+- Đã làm theo: `POST /api/websites/:domain/runtime-switch` (`requestRuntimeSwitch` trong `server/utils/runtime/deploy.ts`). Thứ tự: `site-git-sync.sh` tải code vào `data/panel/site-runtime/<slug>/switch-src` → kiểm tra preset / `dpanel.yml` / `public/` (PHP) / `.env` trên bản đó (lỗi thì không đụng gì) → `site-runtime-switch.sh` xóa container, image, network màu, compose file, plan, cron; thay `apps/<domain>/` bằng bản mới; ghi runtime vào `sites.json` + state rỗng (giữ `nameSlug`) → deploy bình thường cùng commit, cùng log. Cần site có GitHub. Không rollback về runtime cũ. Giữ: env group, settings (deploy key, webhook, registry, database access), API key, DB, routing, resources, `data/sites/<slug>/`.
+
 ### Q8: nạp `.env` của repo
 - Tình huống: site Nuxt (wealth.winior.com) commit `.env` vào repo private và chạy đúng ở local, nhưng trên dpanel thiếu toàn bộ biến (`database_not_configured`, `google_not_configured`), vì preset Node chỉ lấy env group `app`, không đọc `apps/<domain>/.env`.
 - Các hướng: (a) giữ nguyên, người dùng dán `.env` vào env group; (b) bật nạp `.env` theo từng site trong `dpanel.yml`; (c) luôn nạp `.env` của repo cho mọi site.

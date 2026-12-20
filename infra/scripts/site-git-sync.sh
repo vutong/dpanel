@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: site-git-sync.sh <domain> [commit]
 #   env DPANEL_GIT_BRANCH  branch to deploy (empty = repository default branch)
+#   env DPANEL_GIT_DIR     runtime switch only: data/panel/site-runtime/<slug>/switch-src
 #
 # Step 1 of docs/runtimes/deploy.md §2: first deploy makes the git checkout, later deploys fetch +
 # checkout the newest commit of the branch (or the given commit). Untracked files (uploads,
@@ -34,6 +35,14 @@ if [[ -n "${BRANCH}" ]] && { [[ ! "${BRANCH}" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || 
 fi
 
 APP_DIR="${STACK_ROOT}/apps/${DOMAIN}"
+# Runtime switch: fetch into a staging checkout first, so the new configuration is checked before
+# anything of the running site is removed (site-runtime-switch.sh moves it into apps/<domain>).
+# Only this one path is accepted.
+if [[ -n "${DPANEL_GIT_DIR:-}" ]]; then
+  [[ "${DPANEL_GIT_DIR}" == "${STACK_ROOT}/data/panel/site-runtime/$(site_slug "${DOMAIN}")/switch-src" ]] \
+    || { echo "[dpanel] Invalid checkout directory" >&2; exit 2; }
+  APP_DIR="${DPANEL_GIT_DIR}"
+fi
 GITHUB_URL="$("${PYBIN}" -c "
 import json, sys
 for s in json.load(open(sys.argv[1])):
