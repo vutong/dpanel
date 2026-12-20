@@ -248,6 +248,7 @@
                     <span class="metric-of">/ {{ formatBytes(host?.diskTotalBytes) }}</span>
                   </span>
                   <button
+                    v-if="isAdmin"
                     type="button"
                     class="disk-check-btn"
                     :disabled="diskTesting"
@@ -297,6 +298,7 @@
 </template>
 
 <script setup lang="ts">
+const { isAdmin } = useAuthMe()
 import { formatBytes } from '~/composables/useFormatBytes'
 
 type CpuCore = { index: number; percent: number }

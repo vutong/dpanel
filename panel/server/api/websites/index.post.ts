@@ -6,6 +6,7 @@ import { parseScriptJson, runScript, scriptErrorMessage } from '../../utils/stac
 import { requestDeploy } from '../../utils/runtime/deploy'
 import { createDeployKey, deployKeyAddUrl, githubRepoVisibility, publicDeployKeyView } from '../../utils/runtime/deploy-key'
 import { getRuntimeInfo } from '../../../utils/runtimes'
+import { forgetSiteInUsers } from '../../utils/users'
 
 /**
  * Create a website (any available runtime). Body { domain, runtime, githubUrl?, branch?, deploy? }.
@@ -35,6 +36,9 @@ export default defineEventHandler(async (event) => {
   if (!(await isDomainAvailable(domain))) {
     throw createError({ statusCode: 409, statusMessage: 'This domain is already used by another site' })
   }
+
+  // A reused domain must not inherit user permissions given for an old (purged) site.
+  await forgetSiteInUsers(domain)
 
   const args = [domain, info.id, githubUrl, branch]
   let created: Record<string, unknown>

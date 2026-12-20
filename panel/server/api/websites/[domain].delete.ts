@@ -1,11 +1,11 @@
-import { requireAuth } from '../../utils/auth-guard'
+import { requireSitePerm } from '../../utils/auth-guard'
 import { parseScriptJson, runScript, runScriptDetached, stackRoot } from '../../utils/stack'
 import { getSite, isSitePendingDelete, normalizeSiteDomain } from '../../utils/sites'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'delete')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const forever = String(getQuery(event).forever || '') === '1'
 

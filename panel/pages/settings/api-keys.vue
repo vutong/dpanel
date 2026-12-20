@@ -217,8 +217,11 @@ const { data, pending, refresh } = useFetch<{ keys: ApiKeyRow[] }>('/api/api-key
 const keys = computed(() => data.value?.keys ?? [])
 const listLoading = computed(() => pending.value)
 const { data: sitesData } = useFetch<{ sites: { domain: string; pendingDeleteAt?: string | null }[] }>('/api/websites')
+const { can } = useAuthMe()
 const siteOptions = computed(() =>
-  (sitesData.value?.sites ?? []).filter((s) => !s.pendingDeleteAt).map((s) => s.domain)
+  (sitesData.value?.sites ?? [])
+    .filter((s) => !s.pendingDeleteAt && can(s.domain, 'config'))
+    .map((s) => s.domain)
 )
 
 const revealed = reactive<Record<string, boolean>>({})

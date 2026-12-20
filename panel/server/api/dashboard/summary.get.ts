@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { requireAuth } from '../../utils/auth-guard'
+import { requireSession } from '../../utils/auth-guard'
+import { filterBySite } from '../../utils/permissions'
 import { listApiKeys } from '../../utils/api-keys'
 import { domainSlug, stackRoot } from '../../utils/stack'
 import { isSitePendingDelete, isSiteSuspended, type SiteRecord } from '../../utils/sites'
@@ -37,14 +38,18 @@ async function hasActiveRelease(runtimeDir: string, domain: string): Promise<boo
 
 /** Fast counts from panel JSON only — no docker exec / MariaDB. */
 export default defineEventHandler(async (event): Promise<DashboardSummary> => {
-  requireAuth(event)
+  const principal = requireSession(event)
 
   const panelDir = join(stackRoot(), 'data', 'panel')
-  const [sites, databases, keys] = await Promise.all([
+  const [allSites, allDatabases, allKeys] = await Promise.all([
     readJsonArray<SiteRecord>(join(panelDir, 'sites.json')),
-    readJsonArray<{ name?: string }>(join(panelDir, 'databases.json')),
+    readJsonArray<{ name?: string; siteDomain?: string }>(join(panelDir, 'databases.json')),
     listApiKeys()
   ])
+  // Users count only their own sites / databases / keys.
+  const sites = filterBySite(principal, allSites, (s) => s.domain)
+  const databases = filterBySite(principal, allDatabases, (d) => d.siteDomain, 'database')
+  const keys = filterBySite(principal, allKeys, (k) => k.siteDomain, 'config')
 
   const runtimeDir = join(panelDir, 'site-runtime')
   const apps = sites.filter((s) => (s?.domain || '').trim())

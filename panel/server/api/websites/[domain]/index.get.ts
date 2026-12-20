@@ -1,11 +1,11 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { getSite, normalizeSiteDomain, siteRuntimeProblem, withPendingMeta } from '../../../utils/sites'
 import { getAppDirSizeBytes, readSiteResources } from '../../../utils/site-resources'
 import { getRuntimeInfo } from '../../../../utils/runtimes'
 
 /** Live site detail — no cache (business page). Runtime details: GET …/runtime. */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'view')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const site = withPendingMeta(await getSite(domain))
 

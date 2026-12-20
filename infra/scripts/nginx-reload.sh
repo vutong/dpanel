@@ -50,7 +50,11 @@ server {
     listen 80;
     server_name ${PANEL_DOMAIN};
 
+    # phpMyAdmin: only with a panel session that may use it (owner/admin, or a user with the
+    # Database permission on a site). Login inside phpMyAdmin is done by the panel (signon).
     location /mariadb/ {
+        auth_request /_dpanel_pma_auth;
+        error_page 401 403 = @dpanel_pma_login;
         proxy_pass http://phpmyadmin:80/;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
@@ -59,6 +63,25 @@ server {
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_buffering off;
         proxy_redirect off;
+    }
+
+    location = /_dpanel_pma_auth {
+        internal;
+        proxy_pass http://dpanel_upstream/api/auth/pma-check;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host \$host;
+        proxy_set_header Cookie \$http_cookie;
+        proxy_set_header Connection "";
+    }
+
+    location @dpanel_pma_login {
+        return 302 /databases/phpmyadmin;
+    }
+
+    # Ticket redeem is for the phpmyadmin container only (inside the stack network).
+    location = /api/internal/pma-redeem {
+        return 404;
     }
 
     location ~ ^/api/(docker/stats|security/|websites/.+/operation|system/update/(operation|log)) {
@@ -95,7 +118,11 @@ server {
     listen 8443 default_server;
     server_name _;
 
+    # phpMyAdmin: only with a panel session that may use it (owner/admin, or a user with the
+    # Database permission on a site). Login inside phpMyAdmin is done by the panel (signon).
     location /mariadb/ {
+        auth_request /_dpanel_pma_auth;
+        error_page 401 403 = @dpanel_pma_login;
         proxy_pass http://phpmyadmin:80/;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
@@ -104,6 +131,25 @@ server {
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_buffering off;
         proxy_redirect off;
+    }
+
+    location = /_dpanel_pma_auth {
+        internal;
+        proxy_pass http://dpanel_upstream/api/auth/pma-check;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host \$host;
+        proxy_set_header Cookie \$http_cookie;
+        proxy_set_header Connection "";
+    }
+
+    location @dpanel_pma_login {
+        return 302 /databases/phpmyadmin;
+    }
+
+    # Ticket redeem is for the phpmyadmin container only (inside the stack network).
+    location = /api/internal/pma-redeem {
+        return 404;
     }
 
     location ~ ^/api/(docker/stats|security/|websites/.+/operation|system/update/(operation|log)) {

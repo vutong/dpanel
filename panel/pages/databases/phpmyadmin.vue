@@ -14,13 +14,17 @@
           Open phpMyAdmin →
         </a>
         <p v-else class="muted empty">Could not resolve phpMyAdmin URL.</p>
-        <p v-if="url" class="hint">URL: <code>{{ url }}</code></p>
+        <p v-if="url" class="hint">
+          Signs in with your panel account.
+          <template v-if="!isAdmin">You only see the databases of your websites.</template>
+        </p>
       </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+const { isAdmin } = useAuthMe()
 const { data, pending } = useFetch<{ url: string }>('/api/phpmyadmin')
 const url = computed(() => data.value?.url)
 const listLoading = computed(() => pending.value)

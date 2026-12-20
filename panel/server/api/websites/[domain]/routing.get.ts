@@ -1,4 +1,4 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { assertSiteHasHttpService, normalizeSiteDomain } from '../../../utils/sites'
 import { readSiteRouting, routingConfigExists } from '../../../utils/site-routing'
 import { runScript } from '../../../utils/stack'
@@ -18,7 +18,7 @@ async function detectServerIp(): Promise<string> {
 
 /** Live routing + server IP — no cache (business page). */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'view')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   await assertSiteHasHttpService(domain)
 

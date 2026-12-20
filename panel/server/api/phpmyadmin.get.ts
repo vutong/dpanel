@@ -1,9 +1,7 @@
-import { requireAuth } from '../utils/auth-guard'
+import { requireAnyDatabasePerm } from '../utils/db-access'
 
+/** Link for "Open phpMyAdmin" — signs in through the panel (see utils/pma.ts). */
 export default defineEventHandler((event) => {
-  requireAuth(event)
-  const host = getRequestHeader(event, 'host') || 'localhost'
-  const proto = getRequestHeader(event, 'x-forwarded-proto') || 'http'
-  const url = `${proto}://${host}/mariadb/`
-  return { url }
+  requireAnyDatabasePerm(event)
+  return { url: '/api/phpmyadmin/open' }
 })

@@ -74,6 +74,29 @@ exists="$(stack_compose exec -T mariadb sh -c \
 size="$(stat -c %s "${FILE}" 2>/dev/null || wc -c <"${FILE}")"
 log "Importing ${size} bytes into database ${DB_NAME}…"
 
+if [[ "${DPANEL_IMPORT_SCOPED:-}" == "1" ]]; then
+  # Started by a panel user (not owner/admin): the dump runs as a temporary account that can only
+  # touch ${DB_NAME}, with the client sandboxed (no \! shell, no source/tee, no LOAD DATA LOCAL),
+  # so a crafted file cannot reach other databases or the mariadb container.
+  SCOPED_ACCOUNT="dpi_$(printf '%s' "${IMPORT_ID}" | tr -d '-' | cut -c1-16)"
+  grant_json="$(bash "${STACK_ROOT}/infra/scripts/db-scoped-account.sh" grant "${SCOPED_ACCOUNT}" "${DB_NAME}")" \
+    || fail "Could not create the import account"
+  MYSQL_PWD="$(printf '%s' "${grant_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["password"])')"
+  export MYSQL_PWD
+  drop_scoped() { bash "${STACK_ROOT}/infra/scripts/db-scoped-account.sh" drop "${SCOPED_ACCOUNT}" >/dev/null 2>&1 || true; }
+  trap 'drop_scoped; finish error "Import interrupted"; exit 130' INT TERM
+  trap drop_scoped EXIT
+  MARIADB_CONTAINER="$(stack_compose ps -q mariadb 2>/dev/null | head -1)"
+  [[ -n "${MARIADB_CONTAINER}" ]] || fail "mariadb container is not running"
+  log "Running as limited account ${SCOPED_ACCOUNT} (only ${DB_NAME})"
+  set +e
+  # `-e MYSQL_PWD` without a value: docker copies it from this environment (never on argv).
+  python3 "${STACK_ROOT}/infra/scripts/lib/db_import_stream.py" "${FILE}" "${PROGRESS}" \
+    | docker exec -i -e MYSQL_PWD "${MARIADB_CONTAINER}" \
+        mariadb -u "${SCOPED_ACCOUNT}" --sandbox --local-infile=0 --max-allowed-packet=1G --database="${DB_NAME}"
+  codes=("${PIPESTATUS[@]}")
+  set -e
+else
 # Root password stays inside the mariadb container (MYSQL_PWD from its own env), never on argv.
 set +e
 python3 "${STACK_ROOT}/infra/scripts/lib/db_import_stream.py" "${FILE}" "${PROGRESS}" \
@@ -82,6 +105,7 @@ python3 "${STACK_ROOT}/infra/scripts/lib/db_import_stream.py" "${FILE}" "${PROGR
       sh "${DB_NAME}"
 codes=("${PIPESTATUS[@]}")
 set -e
+fi
 
 if [[ "${codes[1]:-1}" -ne 0 ]]; then
   fail "mariadb exited with code ${codes[1]:-?} (see log for the failing statement)"

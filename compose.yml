@@ -69,13 +69,16 @@ services:
     image: phpmyadmin:5-apache
     container_name: ${COMPOSE_PROJECT_NAME:-dpanel}-pma
     restart: unless-stopped
-    env_file: .env
+    # No stored login: phpMyAdmin signs in through the panel (infra/phpmyadmin/dpanel-signon.php).
+    # Only the secret for the ticket redeem call is passed — not the whole .env (no root password).
     environment:
       PMA_HOST: mariadb
-      PMA_USER: root
-      PMA_PASSWORD: ${MARIADB_ROOT_PASSWORD}
       PMA_ABSOLUTE_URI: ${PMA_ABSOLUTE_URI:-http://localhost/mariadb/}
+      PANEL_SESSION_SECRET: ${PANEL_SESSION_SECRET}
       UPLOAD_LIMIT: 64M
+    volumes:
+      - ./infra/phpmyadmin/config.user.inc.php:/etc/phpmyadmin/config.user.inc.php:ro
+      - ./infra/phpmyadmin/dpanel-signon.php:/var/www/html/dpanel-signon.php:ro
     depends_on:
       mariadb:
         condition: service_healthy

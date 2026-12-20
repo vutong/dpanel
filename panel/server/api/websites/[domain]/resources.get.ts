@@ -1,4 +1,4 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { assertSiteHasContainers, normalizeSiteDomain } from '../../../utils/sites'
 import {
   getAppDirSizeBytes,
@@ -7,7 +7,7 @@ import {
 
 /** Live site resources — no cache (business page). */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'view')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   await assertSiteHasContainers(domain)
 

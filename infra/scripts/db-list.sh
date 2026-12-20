@@ -21,7 +21,8 @@ mysql_users="$(stack_compose exec -T mariadb mariadb -u root -p"${MARIADB_ROOT_P
    FROM information_schema.schema_privileges
    WHERE table_schema NOT IN ('information_schema','mysql','performance_schema','sys')
    ORDER BY table_schema, db_user;" \
-  2>/dev/null | awk '{print}' || true)"
+  2>/dev/null | awk '$2 !~ /^dp[ui]_/ {print}' || true)"
+# (dpu_ / dpi_ = panel-managed phpMyAdmin / import accounts, see db-scoped-account.sh)
 
 export REGISTRY_PATH="$(_db_registry_path)" MYSQL_DBS="${mysql_dbs}" MYSQL_USERS="${mysql_users}"
 "${PYBIN}" <<'PY'

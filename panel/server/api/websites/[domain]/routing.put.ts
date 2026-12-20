@@ -1,10 +1,10 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { applySiteRoutingNow } from '../../../utils/apply-site-routing'
 import { assertSiteHasHttpService, assertSiteActive, getSite, normalizeSiteDomain } from '../../../utils/sites'
 import { readSiteRouting, writeSiteRouting } from '../../../utils/site-routing'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   await assertSiteHasHttpService(domain)
   assertSiteActive(await getSite(domain))

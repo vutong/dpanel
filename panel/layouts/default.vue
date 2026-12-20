@@ -27,30 +27,35 @@
           Website
         </p>
         <SidebarNavLink to="/websites" icon="list" label="List Website" />
-        <SidebarNavLink to="/websites/create" icon="plus" label="Create website" />
+        <SidebarNavLink v-if="isAdmin" to="/websites/create" icon="plus" label="Create website" />
 
-        <p class="nav-section">
-          <AppIcon name="database" :size="14" class="section-icon" />
-          MariaDB
-        </p>
-        <SidebarNavLink to="/databases/create" icon="database-plus" label="Create database" />
-        <SidebarNavLink to="/databases" icon="database" label="List databases" />
-        <SidebarNavLink to="/databases/phpmyadmin" icon="table" label="phpMyAdmin" />
+        <template v-if="canAny('database')">
+          <p class="nav-section">
+            <AppIcon name="database" :size="14" class="section-icon" />
+            MariaDB
+          </p>
+          <SidebarNavLink to="/databases/create" icon="database-plus" label="Create database" />
+          <SidebarNavLink to="/databases" icon="database" label="List databases" />
+          <SidebarNavLink to="/databases/phpmyadmin" icon="table" label="phpMyAdmin" />
+        </template>
 
         <p class="nav-section">
           <AppIcon name="settings" :size="14" class="section-icon" />
           Settings
         </p>
         <SidebarNavLink to="/settings/set-password" icon="lock" label="Set Password" />
-        <SidebarNavLink to="/settings/api-keys" icon="key" label="API Keys" />
-        <SidebarNavLink to="/settings/tunnels" icon="cloud" label="Tunnels" />
+        <SidebarNavLink v-if="canAny('config')" to="/settings/api-keys" icon="key" label="API Keys" />
+        <SidebarNavLink v-if="isAdmin" to="/settings/users" icon="users" label="Users" />
+        <SidebarNavLink v-if="isAdmin" to="/settings/tunnels" icon="cloud" label="Tunnels" />
 
-        <p class="nav-section">
-          <AppIcon name="shield" :size="14" class="section-icon" />
-          Security
-        </p>
-        <SidebarNavLink to="/settings/fail2ban" icon="ban" label="Fail2ban" />
-        <SidebarNavLink to="/settings/clamav" icon="scan" label="ClamAV" />
+        <template v-if="isAdmin">
+          <p class="nav-section">
+            <AppIcon name="shield" :size="14" class="section-icon" />
+            Security
+          </p>
+          <SidebarNavLink to="/settings/fail2ban" icon="ban" label="Fail2ban" />
+          <SidebarNavLink to="/settings/clamav" icon="scan" label="ClamAV" />
+        </template>
 
         <p class="nav-section">
           <AppIcon name="help-circle" :size="14" class="section-icon" />
@@ -62,6 +67,10 @@
         <SidebarNavLink to="/help/deploy" icon="rocket" :label="t('nav.help.deploy')" />
       </nav>
 
+      <p v-if="me?.email" class="account" :title="me.email">
+        <span class="account-email">{{ me.email }}</span>
+        <span class="account-role">{{ me.role }}</span>
+      </p>
       <button class="btn btn-ghost logout-btn" type="button" @click="logout">
         <span class="logout-label">Sign out</span>
         <AppIcon name="log-out" :size="18" class="logout-icon" />
@@ -79,6 +88,7 @@ import { PanelPresenceKey } from '~/composables/usePanelPresence'
 
 const route = useRoute()
 const { t } = useI18n()
+const { me, isAdmin, canAny } = useAuthMe()
 const showNav = computed(() => route.path !== '/login')
 
 const presenceSections = computed<PanelPresenceSection[]>(() => {
@@ -312,6 +322,29 @@ async function logout() {
   color: var(--muted);
   min-height: 2.35rem;
   padding: 0.68rem 0.85rem;
+}
+
+.account {
+  margin: auto 0 0.4rem;
+  padding: 0 0.35rem;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.account-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-role {
+  flex-shrink: 0;
+  text-transform: capitalize;
+}
+.account + .logout-btn {
+  margin-top: 0;
 }
 
 .logout-btn:hover:not(:disabled) {

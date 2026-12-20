@@ -1,11 +1,11 @@
 import { readBody } from 'h3'
-import { requireAuth } from '../../utils/auth-guard'
+import { requireSession } from '../../utils/auth-guard'
 import { mergePresenceSections, type CacheSectionKey } from '../../utils/cache-meta'
 
 const ALLOWED_SECTIONS: CacheSectionKey[] = ['dashboard', 'databases', 'websites', 'settings']
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSession(event)
 
   const body = await readBody<{ sections?: string[]; domain?: string }>(event).catch(() => ({}))
   const sections = (Array.isArray(body?.sections) ? body.sections : [])

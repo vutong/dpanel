@@ -1,5 +1,5 @@
 import { getRequestIP } from 'h3'
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../../utils/sites'
 import { readRuntimeSettings, writeRuntimeSettings } from '../../../utils/runtime/state'
 import { encryptString, secretsKeyFromEnv } from '../../../utils/runtime/secrets'
@@ -11,7 +11,7 @@ import { appendSecurityEvent } from '../../../utils/security-events'
  * only its encrypted form is stored. The old hookId stops working immediately.
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const site = await getSite(domain)
   assertSiteActive(site)

@@ -1,5 +1,5 @@
 import { getRequestIP, readBody } from 'h3'
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../../utils/sites'
 import { readRuntimeSettings, writeRuntimeSettings } from '../../../utils/runtime/state'
 import { encryptString, secretsKeyFromEnv } from '../../../utils/runtime/secrets'
@@ -13,7 +13,7 @@ const USER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
  * The token is stored encrypted and never returned. Login uses the site's own DOCKER_CONFIG.
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   assertSiteActive(await getSite(domain))
   const body = await readBody<{ server?: string; username?: string; token?: string }>(event).catch(() => ({}))

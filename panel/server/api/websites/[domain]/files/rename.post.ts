@@ -1,9 +1,9 @@
-import { requireAuth } from '../../../../utils/auth-guard'
+import { requireSitePerm } from '../../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../../utils/sites'
 import { renameInSite } from '../../../../utils/site-files'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'files')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const body = await readBody<{ from?: string; to?: string }>(event).catch(() => ({}))
   if (!body?.from || body.to == null || String(body.to).trim() === '') {

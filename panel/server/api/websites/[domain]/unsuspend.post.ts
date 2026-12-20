@@ -1,11 +1,11 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { parseScriptJson, runScript, stackRoot } from '../../../utils/stack'
 import { getSite, isSiteSuspended, normalizeSiteDomain } from '../../../utils/sites'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'deploy')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
   const site = await getSite(domain)

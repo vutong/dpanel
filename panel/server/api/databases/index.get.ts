@@ -1,4 +1,5 @@
-import { requireAuth } from '../../utils/auth-guard'
+import { requireSession } from '../../utils/auth-guard'
+import { filterBySite } from '../../utils/permissions'
 import { mergeDatabasesList, readDatabasesJson } from '../../utils/cache-store'
 import { runScript, scriptErrorMessage } from '../../utils/stack'
 
@@ -17,14 +18,20 @@ async function fetchDatabasesFromShell(): Promise<DatabaseEntry[]> {
 
 /** Live MariaDB list — no cache (business page). */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  const principal = requireSession(event)
 
   try {
     const [shellRows, registryRows] = await Promise.all([
       fetchDatabasesFromShell(),
       readDatabasesJson()
     ])
-    const databases = mergeDatabasesList(shellRows, registryRows || undefined) as DatabaseEntry[]
+    // Users: only databases of their sites with the `database` permission (no unassigned ones).
+    const databases = filterBySite(
+      principal,
+      mergeDatabasesList(shellRows, registryRows || undefined) as DatabaseEntry[],
+      (d) => d.siteDomain,
+      'database'
+    )
     return { databases }
   } catch (e: unknown) {
     throw createError({

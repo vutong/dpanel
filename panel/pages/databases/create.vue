@@ -83,7 +83,9 @@ const route = useRoute()
 const { data: sitesData, pending: sitesPending } = await useFetch<{
   sites: { domain: string; runtime: string }[]
 }>('/api/websites')
-const sites = computed(() => sitesData.value?.sites ?? [])
+const { can } = useAuthMe()
+// Only sites where this account may manage databases.
+const sites = computed(() => (sitesData.value?.sites ?? []).filter((s) => can(s.domain, 'database')))
 const sitesLoading = computed(() => sitesPending.value)
 
 const preset = String(route.query.site || '').trim().toLowerCase()

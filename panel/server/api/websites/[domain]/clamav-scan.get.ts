@@ -1,4 +1,4 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import {
   getActiveScan,
   getLastScanForDomain,
@@ -7,7 +7,7 @@ import {
 import { getSite } from '../../../utils/sites'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'view')
   const domain = decodeURIComponent(getRouterParam(event, 'domain') || '').trim().toLowerCase()
   if (!domain) {
     throw createError({ statusCode: 400, statusMessage: 'Domain is required' })

@@ -1,4 +1,4 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import {
   beginSiteOp,
   hasInProcessOp,
@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises'
 
 /** PHP sites only — repair owner / mode of apps/<domain> after FTP or manual upload. */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'deploy')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
   const site = await getSite(domain)

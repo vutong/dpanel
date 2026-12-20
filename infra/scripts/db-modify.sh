@@ -50,6 +50,9 @@ for protected in root mysql mariadb; do
 done
 
 DB_PASS="${DB_PASS:-$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9' | head -c 16)}"
+case "${DB_USER,,}" in dpu_*|dpi_*) die "Reserved database user: ${DB_USER}" ;; esac
+# Goes into SQL run as root: no quotes / backslashes.
+[[ "${DB_PASS}" =~ ^[A-Za-z0-9._~!@#%^*+=:,?-]{8,128}$ ]] || die "Invalid password (8-128 chars, no quotes, spaces or backslashes)"
 
 stack_compose exec -T mariadb mariadb -u root -p"${MARIADB_ROOT_PASSWORD}" -e \
   "ALTER USER IF EXISTS '${DB_USER}'@'%' IDENTIFIED BY '${DB_PASS}';

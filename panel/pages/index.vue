@@ -34,7 +34,7 @@
           </p>
         </div>
       </NuxtLink>
-      <NuxtLink to="/databases" class="card stat-card">
+      <NuxtLink v-if="canAny('database')" to="/databases" class="card stat-card">
         <div class="stat-icon stat-icon-db">
           <AppIcon name="database" :size="22" />
         </div>
@@ -48,7 +48,7 @@
           </p>
         </div>
       </NuxtLink>
-      <NuxtLink to="/settings/api-keys" class="card stat-card">
+      <NuxtLink v-if="canAny('config')" to="/settings/api-keys" class="card stat-card">
         <div class="stat-icon stat-icon-keys">
           <AppIcon name="key" :size="22" />
         </div>
@@ -66,7 +66,7 @@
 
     <DockerStatsPanel />
 
-    <footer class="dashboard-footer">
+    <footer v-if="isAdmin" class="dashboard-footer">
       <button
         type="button"
         class="btn btn-ghost btn-sm clean-btn"
@@ -105,6 +105,8 @@
 </template>
 
 <script setup lang="ts">
+const { isAdmin, canAny } = useAuthMe()
+
 type DashboardSummary = {
   apps: number
   online: number
@@ -259,6 +261,7 @@ onMounted(() => {
     rebooting.value = true
     startRebootWatch()
   }
+  if (!isAdmin.value) return
   void $fetch<{ status?: string }>('/api/system/update/operation')
     .then((s) => {
       if (s.status === 'running') {

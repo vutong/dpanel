@@ -1,5 +1,5 @@
 import { getRequestIP, readBody } from 'h3'
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { createApiKey, parsePermission } from '../../../utils/api-keys'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../../utils/sites'
 import { appendSecurityEvent } from '../../../utils/security-events'
@@ -9,7 +9,7 @@ import { appendSecurityEvent } from '../../../utils/security-events'
  * into an env group. The secret is shown once.
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   assertSiteActive(await getSite(domain))
   const body = await readBody<{ permission?: string; label?: string }>(event).catch(() => ({}))

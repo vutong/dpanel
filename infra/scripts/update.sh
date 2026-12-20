@@ -442,6 +442,15 @@ if ! grep -qE '^DPANEL_SECRETS_KEY=.+' "${STACK_ROOT}/.env"; then
   log "Generated DPANEL_SECRETS_KEY in .env (also in CREDENTIALS.txt) — keep a backup of it"
 fi
 
+# Session signing secret (panel sessions + phpMyAdmin signon). Missing → the panel fell back to a
+# public default; create one (signs everybody out once).
+if ! grep -qE '^PANEL_SESSION_SECRET=.+' "${STACK_ROOT}/.env"; then
+  sed -i '/^PANEL_SESSION_SECRET=/d' "${STACK_ROOT}/.env"
+  echo "PANEL_SESSION_SECRET=$(openssl rand -base64 32 2>/dev/null | tr -dc 'a-zA-Z0-9' | head -c 48)" >> "${STACK_ROOT}/.env"
+  chmod 600 "${STACK_ROOT}/.env"
+  log "Generated PANEL_SESSION_SECRET in .env (everyone signs in again)"
+fi
+
 # API keys must belong to a site (D8). Remove the others; log only the count.
 if [[ -f "${STACK_ROOT}/data/panel/api-keys.json" ]]; then
   removed_keys="$(python3 - "${STACK_ROOT}/data/panel/api-keys.json" <<'PY' || echo 0

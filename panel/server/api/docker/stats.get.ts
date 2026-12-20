@@ -1,7 +1,11 @@
-import { requireAuth } from '../../utils/auth-guard'
+import type { H3Event } from 'h3'
+import { requireSession } from '../../utils/auth-guard'
+import { containerSiteDomain, visibleSites, type Principal } from '../../utils/permissions'
+import { nameSlugFor } from '../../utils/runtime/names'
 import { dashboardCacheReadEnabled } from '../../utils/cache-read'
 import {
   readCache,
+  readSitesJson,
   readMicroCache,
   setCacheResponseHeaders,
   writeMicroCache
@@ -103,8 +107,7 @@ async function fetchStatsFromShell(): Promise<DockerStatsResponse | null> {
   return hasUsableStats(parsed) ? normalizeStatsPayload(parsed) : null
 }
 
-export default defineEventHandler(async (event) => {
-  requireAuth(event)
+async function loadStats(event: H3Event): Promise<DockerStatsResponse> {
 
   if (!dashboardCacheReadEnabled()) {
     const fresh = await fetchStatsFromShell()
@@ -149,4 +152,29 @@ export default defineEventHandler(async (event) => {
   }
 
   return withCacheMeta(EMPTY_STATS, result, collectorPaused)
+}
+
+/** Users see host totals + the containers of their own sites only (no stack containers, no disk breakdown). */
+async function scopeStats(p: Principal, stats: DockerStatsResponse): Promise<DockerStatsResponse> {
+  const allowed = visibleSites(p)
+  if (!allowed) return stats
+  const sites = (await readSitesJson<{ domain?: string }[]>()) || []
+  const nsByDomain: Record<string, string> = {}
+  for (const s of Array.isArray(sites) ? sites : []) {
+    const d = String(s?.domain || '').trim().toLowerCase()
+    if (d) nsByDomain[d] = nameSlugFor(d)
+  }
+  return {
+    ...stats,
+    disk: { ...stats.disk, breakdown: [] },
+    containers: (stats.containers || []).filter((c) => {
+      const owner = containerSiteDomain(c.name, nsByDomain)
+      return !!owner && allowed.has(owner)
+    })
+  }
+}
+
+export default defineEventHandler(async (event) => {
+  const p = requireSession(event)
+  return await scopeStats(p, await loadStats(event))
 })

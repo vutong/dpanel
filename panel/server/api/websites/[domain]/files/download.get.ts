@@ -1,10 +1,10 @@
 import { basename } from 'node:path'
-import { requireAuth } from '../../../../utils/auth-guard'
+import { requireSitePerm } from '../../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../../utils/sites'
 import { fileReadStream, openFileForRead } from '../../../../utils/site-files'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'files')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const path = String(getQuery(event).path || '')
   const { target, size } = await openFileForRead(domain, path)

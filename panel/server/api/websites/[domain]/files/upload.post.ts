@@ -1,9 +1,9 @@
-import { requireAuth } from '../../../../utils/auth-guard'
+import { requireSitePerm } from '../../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../../utils/sites'
 import { MAX_UPLOAD_BYTES, uploadToDir } from '../../../../utils/site-files'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'files')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
   const len = Number(getHeader(event, 'content-length') || 0)

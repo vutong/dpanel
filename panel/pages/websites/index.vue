@@ -4,7 +4,7 @@
       <div>
         <h1>Websites</h1>
       </div>
-      <NuxtLink to="/websites/create" class="btn btn-primary">+ Create website</NuxtLink>
+      <NuxtLink v-if="isAdmin" to="/websites/create" class="btn btn-primary">+ Create website</NuxtLink>
     </div>
 
     <PageAlert :message="msg" :success="ok" :alert-key="alertKey" @dismiss="clearAlert" />
@@ -82,7 +82,7 @@
             <td class="col-actions">
               <div class="action-row">
                 <button
-                  v-if="s.pendingDeleteAt"
+                  v-if="s.pendingDeleteAt && can(s.domain, 'delete')"
                   type="button"
                   class="btn btn-ghost btn-sm"
                   :disabled="busy === s.domain"
@@ -91,6 +91,7 @@
                   {{ busy === s.domain ? 'Restoring…' : 'Restore' }}
                 </button>
                 <NuxtLink
+                  v-if="can(s.domain, 'files')"
                   :to="`/websites/${encodeURIComponent(s.domain)}/files`"
                   class="btn btn-ghost btn-sm manager-link"
                   title="File manager"
@@ -116,6 +117,8 @@
 </template>
 
 <script setup lang="ts">
+const { isAdmin, can } = useAuthMe()
+
 type Site = {
   domain: string
   runtime: string

@@ -1,5 +1,5 @@
 import { readBody, setResponseStatus } from 'h3'
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { assertSiteActive, getSite, normalizeSiteDomain, updateSiteSource } from '../../../utils/sites'
 import { requestDeploy } from '../../../utils/runtime/deploy'
 
@@ -9,7 +9,7 @@ import { requestDeploy } from '../../../utils/runtime/deploy'
  * deploy key (Integrations → Deploy key). Returns 202; progress via /operation and /log?op=deploy.
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'deploy')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const body = await readBody<{
     ref?: string

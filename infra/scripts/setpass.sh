@@ -40,6 +40,8 @@ path, password_hash = sys.argv[1], sys.argv[2]
 with open(path, encoding="utf-8") as f:
     data = json.load(f)
 data["passwordHash"] = password_hash
+# Sign out existing owner sessions (panel checks this version on every request).
+data["sessionVersion"] = int(data.get("sessionVersion") or 0) + 1
 with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f)
 PY

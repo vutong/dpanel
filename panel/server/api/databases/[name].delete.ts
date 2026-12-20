@@ -1,4 +1,6 @@
-import { requireAuth } from '../../utils/auth-guard'
+import { requireDatabasePerm } from '../../utils/db-access'
+import { isAdminRole } from '../../utils/permissions'
+import { resetPanelDbAccounts } from '../../utils/pma'
 import { requestForceRefresh } from '../../utils/cache-meta'
 import { parseScriptJson, runScript } from '../../utils/stack'
 
@@ -10,11 +12,11 @@ type DbDeleteResult = {
 }
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
   const name = (getRouterParam(event, 'name') || '').trim()
   if (!name) {
     throw createError({ statusCode: 400, statusMessage: 'Database name is required' })
   }
+  const { principal, row } = await requireDatabasePerm(event, name)
 
   const query = getQuery(event)
   const args = [name]
@@ -22,6 +24,10 @@ export default defineEventHandler(async (event) => {
     args.push('--keep-user')
   }
   const user = typeof query.user === 'string' ? query.user.trim() : ''
+  // Users may only drop the database's own registered user (never root / another site's user).
+  if (user && !isAdminRole(principal.role) && user !== row?.user) {
+    throw createError({ statusCode: 403, statusMessage: 'You can only remove the user of this database' })
+  }
   if (user) args.push(user)
 
   try {
@@ -34,6 +40,8 @@ export default defineEventHandler(async (event) => {
       })
     }
     await requestForceRefresh('databases-list')
+    // MariaDB keeps grants on a dropped name: clear panel accounts so a new DB with this name is not inherited.
+    await resetPanelDbAccounts()
     return result
   } catch (e: unknown) {
     if (e && typeof e === 'object' && 'statusCode' in e) throw e

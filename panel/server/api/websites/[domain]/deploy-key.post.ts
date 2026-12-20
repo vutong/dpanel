@@ -1,5 +1,5 @@
 import { getRequestIP } from 'h3'
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../../utils/sites'
 import { createDeployKey, deployKeyAddUrl, publicDeployKeyView } from '../../../utils/runtime/deploy-key'
 import { appendSecurityEvent } from '../../../utils/security-events'
@@ -9,7 +9,7 @@ import { appendSecurityEvent } from '../../../utils/security-events'
  * public key on GitHub and remove the old one there. Only the public key is ever returned.
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const site = await getSite(domain)
   assertSiteActive(site)

@@ -1,15 +1,15 @@
-import { getCookie } from 'h3'
-import { requireAuth } from '../../utils/auth-guard'
-import { sessionCookieName, verifySessionToken } from '../../utils/session'
+import { getPrincipal } from '../../utils/auth-guard'
+import { isAdminRole } from '../../utils/permissions'
 
+/** Who is signed in + what they may do (UI only — the server checks every route itself). */
 export default defineEventHandler((event) => {
-  try {
-    const email = requireAuth(event)
-    return { authenticated: true, email }
-  } catch {
-    const config = useRuntimeConfig()
-    const token = getCookie(event, sessionCookieName())
-    const email = verifySessionToken(token, config.sessionSecret)
-    return { authenticated: !!email, email: email || null }
+  const p = getPrincipal(event)
+  if (!p) return { authenticated: false, email: null, role: null, isAdmin: false, sites: {} }
+  return {
+    authenticated: true,
+    email: p.email,
+    role: p.role,
+    isAdmin: isAdminRole(p.role),
+    sites: p.sites
   }
 })

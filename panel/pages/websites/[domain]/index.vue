@@ -79,21 +79,21 @@
 
       <PageAlert :message="msg" :success="ok" :alert-key="alertKey" @dismiss="clearAlert" />
 
-      <section v-if="active && !site.runtimeProblem" class="section">
+      <section v-if="active && !site.runtimeProblem && (can(domainParam, 'deploy') || can(domainParam, 'config'))" class="section">
         <h2 class="section-title">Deploy</h2>
         <div class="tile-grid">
-          <button type="button" class="tile" :disabled="busy" @click="openDeploy">
+          <button v-if="can(domainParam, 'deploy')" type="button" class="tile" :disabled="busy" @click="openDeploy">
             <AppIcon name="git-pull" :size="22" />
             <span class="tile-title">Deploy</span>
             <span class="tile-desc">{{ site.githubUrl ? 'Build the latest commit and switch' : 'Build apps/' + site.domain + ' and switch' }}</span>
           </button>
-          <button type="button" class="tile" :disabled="busy || !hasActiveRelease" @click="applyNow">
+          <button v-if="can(domainParam, 'deploy')" type="button" class="tile" :disabled="busy || !hasActiveRelease" @click="applyNow">
             <AppIcon name="wrench" :size="22" />
             <span class="tile-title">Apply env &amp; limits</span>
             <span class="tile-desc">Re-create the running release, no rebuild</span>
           </button>
           <button
-            v-if="site.runtime === 'php'"
+            v-if="site.runtime === 'php' && can(domainParam, 'deploy')"
             type="button"
             class="tile"
             :disabled="busy"
@@ -103,7 +103,7 @@
             <span class="tile-title">Fix permissions</span>
             <span class="tile-desc">Repair owner/mode after FTP or manual upload</span>
           </button>
-          <button type="button" class="tile" :disabled="busy" @click="openSwitch">
+          <button v-if="can(domainParam, 'config')" type="button" class="tile" :disabled="busy" @click="openSwitch">
             <AppIcon name="cpu" :size="22" />
             <span class="tile-title">Change runtime</span>
             <span class="tile-desc">{{ site.githubUrl ? 'Remove this runtime, deploy fresh from GitHub' : 'Needs a GitHub repository' }}</span>
@@ -115,13 +115,13 @@
         v-if="!site.pendingDeleteAt && !site.runtimeProblem"
         ref="runtimePanel"
         :domain="domainParam"
-        :disabled="busy || !active"
+        :disabled="busy || !active || !can(domainParam, 'deploy')"
         @started="onRuntimeOpStarted"
         @error="(m: string) => showAlert(m, false)"
         @loaded="onRuntimeLoaded"
       />
 
-      <section v-if="site.pendingDeleteAt" class="section">
+      <section v-if="site.pendingDeleteAt && can(domainParam, 'delete')" class="section">
         <h2 class="section-title">Pending deletion</h2>
         <p class="section-intro">
           This site is offline. Restore within 24 hours or it will be permanently deleted
@@ -141,26 +141,26 @@
         </div>
       </section>
 
-      <section v-if="active && !site.runtimeProblem" class="section">
+      <section v-if="active && !site.runtimeProblem && (can(domainParam, 'config') || isAdmin)" class="section">
         <h2 class="section-title">Configuration</h2>
         <div class="tile-grid">
-          <button type="button" class="tile" :disabled="busy" @click="envOpen = true">
+          <button v-if="can(domainParam, 'config')" type="button" class="tile" :disabled="busy" @click="envOpen = true">
             <AppIcon name="edit" :size="22" />
             <span class="tile-title">Env groups</span>
             <span class="tile-desc">Environment variables (encrypted)</span>
           </button>
-          <button type="button" class="tile" :disabled="busy" @click="integrationsOpen = true">
+          <button v-if="can(domainParam, 'config')" type="button" class="tile" :disabled="busy" @click="integrationsOpen = true">
             <AppIcon name="shield" :size="22" />
             <span class="tile-title">Integrations</span>
             <span class="tile-desc">Webhook, site key, registry, database access</span>
           </button>
-          <button type="button" class="tile" :disabled="busy" @click="routingOpen = true">
+          <button v-if="can(domainParam, 'config')" type="button" class="tile" :disabled="busy" @click="routingOpen = true">
             <AppIcon name="globe" :size="22" />
             <span class="tile-title">Public domains</span>
             <span class="tile-desc">Wildcard &amp; extra domains</span>
           </button>
           <button
-            v-if="runtimeInfo?.hasContainers"
+            v-if="runtimeInfo?.hasContainers && isAdmin"
             type="button"
             class="tile"
             :disabled="busy"
@@ -193,7 +193,7 @@
       <section class="section">
         <h2 class="section-title">Others</h2>
         <div class="tile-grid">
-          <NuxtLink :to="`/websites/${encodeURIComponent(site.domain)}/files`" class="tile">
+          <NuxtLink v-if="can(domainParam, 'files')" :to="`/websites/${encodeURIComponent(site.domain)}/files`" class="tile">
             <AppIcon name="folder" :size="22" />
             <span class="tile-title">File manager</span>
             <span class="tile-desc">Browse apps/{{ site.domain }}/</span>
@@ -204,7 +204,7 @@
             <span class="tile-desc">Deploy, rollback{{ runtimeInfo?.hasContainers ? ' & container output' : '' }}</span>
           </button>
           <button
-            v-if="active"
+            v-if="active && can(domainParam, 'files')"
             type="button"
             class="tile"
             :class="{ 'tile--locked': scanLocked }"
@@ -216,13 +216,13 @@
             <span class="tile-desc">ClamAV malware scan for this site</span>
             <span v-if="scanLocked" class="scan-badge scan-badge--running">Scanning…</span>
           </button>
-          <button v-if="active" type="button" class="tile" :disabled="busy" @click="openSuspend">
+          <button v-if="active && can(domainParam, 'deploy')" type="button" class="tile" :disabled="busy" @click="openSuspend">
             <AppIcon name="pause" :size="22" />
             <span class="tile-title">Suspend</span>
             <span class="tile-desc">Take offline — no CPU or RAM</span>
           </button>
           <button
-            v-if="site.suspendedAt && !site.pendingDeleteAt"
+            v-if="site.suspendedAt && !site.pendingDeleteAt && can(domainParam, 'deploy')"
             type="button"
             class="tile"
             :disabled="busy"
@@ -235,7 +235,7 @@
         </div>
       </section>
 
-      <section v-if="!site.pendingDeleteAt" class="section section--danger">
+      <section v-if="!site.pendingDeleteAt && can(domainParam, 'delete')" class="section section--danger">
         <button type="button" class="btn-delete-quiet" :disabled="busy" @click="openDelete">
           Delete website…
         </button>
@@ -517,6 +517,7 @@ type RuntimePanelRef = { reload: () => Promise<void> }
 
 const route = useRoute()
 const domainParam = computed(() => decodeURIComponent(String(route.params.domain || '')))
+const { isAdmin, can } = useAuthMe()
 
 const { data, pending, error, refresh } = await useFetch<{
   site: Site

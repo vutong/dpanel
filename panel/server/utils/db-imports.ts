@@ -38,6 +38,8 @@ export type DbImportMeta = {
   status: DbImportFileStatus
   createdAt: string
   completedAt?: string | null
+  /** Panel account that uploaded it ('owner' or users.json id). Users only see their own files. */
+  ownerUid?: string
 }
 
 export type DbImportRun = {
@@ -176,8 +178,8 @@ export async function listImports(): Promise<DbImportEntry[]> {
   return rows
 }
 
-/** Start (or resume) an upload. Resumes an unfinished upload of the same name + size. */
-export async function initUpload(rawName: string, size: number) {
+/** Start (or resume) an upload. Resumes an unfinished upload of the same name + size by the same account. */
+export async function initUpload(rawName: string, size: number, ownerUid: string) {
   const name = sanitizeFileName(rawName)
   if (!name || !NAME_EXT_RE.test(name)) {
     throw createError({ statusCode: 400, statusMessage: 'Only .sql or .sql.gz files are allowed' })
@@ -193,7 +195,7 @@ export async function initUpload(rawName: string, size: number) {
   await mkdir(dir, { recursive: true })
 
   const existing = (await listImports()).find(
-    (r) => r.status === 'uploading' && r.name === name && r.size === size
+    (r) => r.status === 'uploading' && r.name === name && r.size === size && (r.ownerUid || 'owner') === ownerUid
   )
   if (existing) {
     return { id: existing.id, received: existing.received, chunkSize: CHUNK_BYTES }
@@ -223,7 +225,8 @@ export async function initUpload(rawName: string, size: number) {
     size,
     status: 'uploading',
     createdAt: new Date().toISOString(),
-    completedAt: null
+    completedAt: null,
+    ownerUid
   }
   await writeRegistryAtomic(paths.meta, meta)
   return { id, received: 0, chunkSize: CHUNK_BYTES }
@@ -342,8 +345,11 @@ export async function deleteImport(id: string): Promise<void> {
 const DB_NAME_RE = /^[a-zA-Z0-9_]+$/
 const SYSTEM_DBS = new Set(['mysql', 'information_schema', 'performance_schema', 'sys'])
 
-/** Run db-import.sh in the background (detached process group). */
-export async function startImport(id: string, database: string): Promise<DbImportRun> {
+/**
+ * Run db-import.sh in the background (detached process group). `scoped`: started by a panel user —
+ * the dump runs as a temporary MariaDB account limited to `database`, client sandboxed.
+ */
+export async function startImport(id: string, database: string, scoped = false): Promise<DbImportRun> {
   const meta = await readImportMeta(id)
   if (meta.status !== 'ready') {
     throw createError({ statusCode: 409, statusMessage: 'Upload is not complete' })
@@ -365,7 +371,7 @@ export async function startImport(id: string, database: string): Promise<DbImpor
   const fd = openSync(paths.log, 'w')
   const child = spawn('bash', [scriptPath('db-import.sh'), id, db], {
     cwd: stackRoot(),
-    env: { ...process.env, STACK_ROOT: stackRoot() },
+    env: { ...process.env, STACK_ROOT: stackRoot(), DPANEL_IMPORT_SCOPED: scoped ? '1' : '' },
     detached: true,
     stdio: ['ignore', fd, fd]
   })

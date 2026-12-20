@@ -1,4 +1,4 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../utils/sites'
 import { domainSlug, isSiteOpKind, runScript, siteCronLogPath, siteOpLogPath } from '../../../utils/stack'
 import { readMicroCache, writeMicroCache } from '../../../utils/cache-store'
@@ -9,7 +9,7 @@ const MICRO_CACHE_MS = 2000
 
 /** Query op = deploy (default) | rollback | create | fix-permissions | cron | container. */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'view')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
   const rawOp = String(getQuery(event).op || 'deploy').trim()

@@ -1,12 +1,12 @@
 import { writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireSitePerm } from '../../../utils/auth-guard'
 import { normalizeSiteDomain } from '../../../utils/sites'
 import { clearSiteLog } from '../../../utils/site-log'
 import { isSiteOpKind, siteCronLogPath, type SiteLogKind } from '../../../utils/stack'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'deploy')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
 
   const raw = String(getQuery(event).op || '').trim()

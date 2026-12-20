@@ -1,10 +1,11 @@
-import { requireAuth } from '../../utils/auth-guard'
+import { requireSitePerm } from '../../utils/auth-guard'
+import { isAdminRole } from '../../utils/permissions'
+import { readDatabasesJson } from '../../utils/cache-store'
 import { requestForceRefresh } from '../../utils/cache-meta'
 import { parseScriptJson, runScript } from '../../utils/stack'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../utils/sites'
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
   const body = await readBody<{
     name?: string
     siteDomain?: string
@@ -23,10 +24,34 @@ export default defineEventHandler(async (event) => {
     })
   }
   const siteDomain = normalizeSiteDomain(rawSiteDomain)
+  const principal = requireSitePerm(event, 'database', siteDomain)
   const user = (body.user || '').trim()
   const password = typeof body.password === 'string' ? body.password : ''
 
   assertSiteActive(await getSite(siteDomain))
+
+  // db-create.sh uses CREATE ... IF NOT EXISTS and re-assigns the registry row: never let a
+  // database (or its user) of another site be taken over by "creating" it again.
+  const registry = (await readDatabasesJson()) || []
+  const existing = registry.find((r) => r.name === name)
+  if (existing && (!isAdminRole(principal.role) || (existing.siteDomain && existing.siteDomain !== siteDomain))) {
+    throw createError({ statusCode: 409, statusMessage: 'A database with this name already exists' })
+  }
+  if (!isAdminRole(principal.role)) {
+    const liveNames = await runScript('db-list.sh', [], 60_000)
+      .then((out) => (JSON.parse(out.trim()) as { name?: string }[]).map((r) => r.name))
+      .catch(() => null)
+    if (!liveNames) {
+      throw createError({ statusCode: 503, statusMessage: 'Could not check existing databases — try again' })
+    }
+    if (liveNames.includes(name)) {
+      throw createError({ statusCode: 409, statusMessage: 'A database with this name already exists' })
+    }
+    const dbUser = user || name
+    if (registry.some((r) => r.user === dbUser && r.siteDomain !== siteDomain)) {
+      throw createError({ statusCode: 409, statusMessage: 'This database user belongs to another website' })
+    }
+  }
 
   const args = [name, siteDomain]
   if (user) {

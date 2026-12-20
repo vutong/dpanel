@@ -1,4 +1,5 @@
-import { requireAuth } from '../../../utils/auth-guard'
+import { requireDatabasePerm } from '../../../utils/db-access'
+import { isAdminRole } from '../../../utils/permissions'
 import { requestForceRefresh } from '../../../utils/cache-meta'
 import { parseScriptJson, runScript } from '../../../utils/stack'
 
@@ -12,8 +13,8 @@ type DbModifyResult = {
 }
 
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
   const name = (getRouterParam(event, 'name') || '').trim()
+  const { principal, row } = await requireDatabasePerm(event, name)
   const body = await readBody<{ user?: string; password?: string }>(event).catch(() => ({}))
 
   if (!name) {
@@ -23,6 +24,10 @@ export default defineEventHandler(async (event) => {
   const args = [name]
   const user = (body?.user || '').trim()
   const password = (body?.password || '').trim()
+  // Users may only reset the database's own registered user (never root / another site's user).
+  if (user && !isAdminRole(principal.role) && user !== row?.user) {
+    throw createError({ statusCode: 403, statusMessage: 'You can only change the user of this database' })
+  }
   if (user) args.push(user)
   if (password) args.push(password)
 

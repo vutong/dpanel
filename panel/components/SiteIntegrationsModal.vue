@@ -18,7 +18,7 @@
             <input
               type="checkbox"
               :checked="settings.databaseAccess"
-              :disabled="busy"
+              :disabled="busy || !isAdmin"
               @change="toggle('databaseAccess', ($event.target as HTMLInputElement).checked)"
             />
             Database access — services reach MariaDB as host <code>mariadb</code>
@@ -27,11 +27,12 @@
             <input
               type="checkbox"
               :checked="settings.allowInternalApi"
-              :disabled="busy"
+              :disabled="busy || !isAdmin"
               @change="toggle('allowInternalApi', ($event.target as HTMLInputElement).checked)"
             />
             Internal panel API — services reach <code>http://dpanel:3000</code> (needs a site key)
           </label>
+          <p v-if="!isAdmin" class="hint">Only an owner or admin can change network access.</p>
         </section>
 
         <!-- Deploy key -->
@@ -184,6 +185,7 @@ const props = defineProps<{
   settings: Settings | null
 }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
+const { isAdmin } = useAuthMe()
 
 const busy = ref(false)
 const error = ref('')

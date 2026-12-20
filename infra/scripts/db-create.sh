@@ -39,6 +39,13 @@ with open(os.environ['SITES_FILE']) as f:
 DB_USER="${DB_USER:-${DB_NAME}}"
 DB_PASS="${DB_PASS:-$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9' | head -c 16)}"
 
+# Both go into SQL run as root: strict character sets (no quotes / backslashes).
+[[ "${DB_USER}" =~ ^[a-zA-Z0-9_]{1,80}$ ]] || die "Invalid database user (letters, digits, _)"
+case "${DB_USER,,}" in
+  root|mysql|mariadb|mariadb.sys|dpu_*|dpi_*) die "Reserved database user: ${DB_USER}" ;;
+esac
+[[ "${DB_PASS}" =~ ^[A-Za-z0-9._~!@#%^*+=:,?-]{8,128}$ ]] || die "Invalid password (8-128 chars, no quotes, spaces or backslashes)"
+
 stack_compose exec -T mariadb mariadb -u root -p"${MARIADB_ROOT_PASSWORD}" -e \
   "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
    CREATE USER IF NOT EXISTS '${DB_USER}'@'%' IDENTIFIED BY '${DB_PASS}';

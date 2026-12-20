@@ -1,5 +1,5 @@
 import { readBody } from 'h3'
-import { requireAuth } from '../../../../utils/auth-guard'
+import { requireSitePerm } from '../../../../utils/auth-guard'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../../../utils/sites'
 import { assertGroupName, readGroupVars, writeGroupVars } from '../../../../utils/runtime/env-groups'
 import { ENV_NAME_RE, parseEnvText, validateEnvVars, type EnvVars } from '../../../../utils/runtime/env-format'
@@ -15,7 +15,7 @@ import { siteRuntimeId } from '../../../../utils/runtime/info'
  * Limits: 64 KB per group, names ^[A-Z_][A-Z0-9_]*$ (deploy.md §6).
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const group = String(getRouterParam(event, 'group') || '')
   assertGroupName(group)

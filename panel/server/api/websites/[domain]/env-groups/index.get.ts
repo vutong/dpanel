@@ -1,4 +1,4 @@
-import { requireAuth } from '../../../../utils/auth-guard'
+import { requireSitePerm } from '../../../../utils/auth-guard'
 import { getSite, normalizeSiteDomain } from '../../../../utils/sites'
 import { listExistingGroups, readGroupVars } from '../../../../utils/runtime/env-groups'
 import { siteRuntimeId } from '../../../../utils/runtime/info'
@@ -9,7 +9,7 @@ import { readPlan, readRuntimeState } from '../../../../utils/runtime/state'
  * except through POST …/reveal (security event).
  */
 export default defineEventHandler(async (event) => {
-  requireAuth(event)
+  requireSitePerm(event, 'config')
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   await getSite(domain)
   const runtime = await siteRuntimeId(domain)
