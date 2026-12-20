@@ -19,7 +19,7 @@ DPANEL_REPO="${DPANEL_REPO:-https://github.com/vutong/dpanel.git}"
 DPANEL_BRANCH="${DPANEL_BRANCH:-main}"
 RAW_REPO_BASE="${DPANEL_RAW_BASE:-https://raw.githubusercontent.com/vutong/dpanel}"
 BACKUP_ROOT="${STACK_ROOT}/data/update-backups"
-KEEP_BACKUPS=2
+KEEP_BACKUPS=1
 
 CHECK_ONLY=0
 SKIP_BUILD=0
@@ -108,7 +108,8 @@ take_snapshot() {
   mkdir -p "${BACKUP_ROOT}"
   chmod 700 "${BACKUP_ROOT}"
   rm -rf "${snap}"
-  mkdir -p "${snap}/data"
+  SNAP_PARTIAL="${snap}"
+  mkdir -p "${snap}/data" || return 1
   log "Snapshot for rollback: ${snap#"${STACK_ROOT}"/}"
 
   rsync -a \
@@ -151,19 +152,27 @@ take_snapshot() {
   SNAPSHOT_DIR="${snap}"
 }
 
-# After a successful update: keep the newest KEEP_BACKUPS snapshots (manual rollback).
+# Remove one snapshot folder and the image tags that kept its images alive.
+drop_snapshot() {
+  local id="$1"
+  [[ "${id}" =~ ^[0-9]{8}-[0-9]{6}$ ]] || return 0
+  rm -rf "${BACKUP_ROOT:?}/${id}"
+  docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E "^dpanel-rollback/[^:]+:${id}\$" \
+    | xargs -r docker rmi >/dev/null 2>&1 || true
+}
+
+# Keep the newest KEEP_BACKUPS complete snapshots; incomplete ones (failed snapshot) never count.
 prune_snapshots() {
-  local d id
-  local -a all=()
+  local d kept=0
   [[ -d "${BACKUP_ROOT}" ]] || return 0
-  mapfile -t all < <(find "${BACKUP_ROOT}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
-  for d in "${all[@]:${KEEP_BACKUPS}}"; do
+  while read -r d; do
     [[ "${d}" =~ ^[0-9]{8}-[0-9]{6}$ ]] || continue
-    id="${d}"
-    rm -rf "${BACKUP_ROOT:?}/${id}"
-    docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E "^dpanel-rollback/[^:]+:${id}\$" \
-      | xargs -r docker rmi >/dev/null 2>&1 || true
-  done
+    if [[ -f "${BACKUP_ROOT}/${d}/.complete" && "${kept}" -lt "${KEEP_BACKUPS}" ]]; then
+      kept=$((kept + 1))
+      continue
+    fi
+    drop_snapshot "${d}"
+  done < <(find "${BACKUP_ROOT}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
 }
 
 # Panel answers through nginx with its own Host header (the failure the update must catch).
@@ -331,7 +340,10 @@ if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
   if [[ "${NO_ROLLBACK}" == "1" ]]; then
     log "WARNING: --no-rollback — a failed update stays half-applied"
   else
-    take_snapshot "${CLONE_TMP}" || die "Could not create the rollback snapshot (disk full?) — nothing was changed"
+    if ! take_snapshot "${CLONE_TMP}"; then
+      [[ -n "${SNAP_PARTIAL:-}" ]] && drop_snapshot "$(basename "${SNAP_PARTIAL}")"
+      die "Could not create the rollback snapshot (disk full?) — nothing was changed"
+    fi
     ROLLBACK_ARMED=1
   fi
 

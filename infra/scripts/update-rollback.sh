@@ -101,10 +101,16 @@ fi
 chmod +x "${STACK_ROOT}/infra/scripts/"*.sh 2>/dev/null || true
 ln -sf "${STACK_ROOT}/infra/scripts/dpanel-cli.sh" /usr/local/bin/dpanel 2>/dev/null || true
 
-# 4. Images: point every service's image name back at the image it ran before.
+# 4. Images: point every service's image name back at the image it ran before. The image the
+#    name pointed at (built by the failed update) is remembered for cleanup in step 8.
+declare -A OLD_IMAGES=()
+FAILED_IMAGES=()
 if [[ -f "${SNAP}/images.txt" ]]; then
   while read -r svc name img; do
     [[ -n "${svc}" && -n "${name}" && -n "${img}" ]] || continue
+    OLD_IMAGES["${img}"]=1
+    current="$(docker image inspect -f '{{.Id}}' "${name}" 2>/dev/null || true)"
+    [[ -n "${current}" && "${current}" != "${img}" ]] && FAILED_IMAGES+=("${current}")
     if docker image inspect "${img}" >/dev/null 2>&1; then
       step "tag image of ${svc}" docker tag "${img}" "${name}"
     else
@@ -148,6 +154,31 @@ for _ in $(seq 1 90); do
   fi
   sleep 1
 done
+
+# 8. Images built by the failed update: the ones the restored names pointed at, plus images of
+#    this stack project (services the failed version added). Never one a container still uses,
+#    one of the restored images, or one kept by a snapshot tag (dpanel-rollback/…).
+remove_failed_images() {
+  local id tags removed=0
+  local -A seen=()
+  for id in "${FAILED_IMAGES[@]}" \
+    $(docker images -q --no-trunc --filter "label=com.docker.compose.project=${PROJECT}" 2>/dev/null || true); do
+    [[ -n "${id}" && -z "${seen[${id}]:-}" ]] || continue
+    seen["${id}"]=1
+    [[ -z "${OLD_IMAGES[${id}]:-}" ]] || continue
+    [[ -z "$(docker ps -aq --filter "ancestor=${id}" 2>/dev/null)" ]] || continue
+    tags="$(docker image inspect -f '{{join .RepoTags " "}}' "${id}" 2>/dev/null || true)"
+    [[ "${tags}" != *dpanel-rollback/* ]] || continue
+    if [[ -n "${tags}" ]]; then
+      # shellcheck disable=SC2086
+      docker rmi ${tags} >/dev/null 2>&1 && removed=$((removed + 1))
+    else
+      docker rmi "${id}" >/dev/null 2>&1 && removed=$((removed + 1))
+    fi
+  done
+  [[ "${removed}" -eq 0 ]] || log "Removed ${removed} image(s) built by the failed update"
+}
+remove_failed_images || true
 
 systemctl start unattended-upgrades.service unattended-upgrades.timer 2>/dev/null || true
 
