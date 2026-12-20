@@ -224,19 +224,22 @@ deploy_containers() {
   rt_py run-hooks "${DOMAIN}" "${RELEASE}" preSwitch "${NEW_COLOR}" || fail "preSwitch hook failed"
 
   # Step 7
-  local upstream kind="proxy"
+  local upstream kind="proxy" doc_root=""
   upstream="$(rt_public_upstream "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}")" || fail "No public service in plan"
-  [[ "${RUNTIME}" == "php" ]] && kind="fastcgi"
+  if [[ "${RUNTIME}" == "php" ]]; then
+    kind="fastcgi"
+    doc_root="$(rt_py plan-get "${DOMAIN}" "${RELEASE}" php.docRoot)" || fail "Plan ${RELEASE} not found"
+  fi
   status "Switching nginx…"
   site_ops_lock_acquire
-  if ! rt_switch_vhost "${DOMAIN}" "${kind}" "${upstream}"; then
+  if ! rt_switch_vhost "${DOMAIN}" "${kind}" "${upstream}" "${doc_root}"; then
     site_ops_lock_release
     fail "nginx rejected the new configuration"
   fi
   site_ops_lock_release
 
   # Step 8
-  rt_activate_release "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}" "${upstream}" "" 0 || fail "Could not record the active release"
+  rt_activate_release "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}" "${upstream}" "" 0 "${doc_root}" || fail "Could not record the active release"
   FINALIZED=1
   log "Release ${RELEASE} is live (${upstream})"
 

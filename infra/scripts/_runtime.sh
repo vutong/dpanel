@@ -357,16 +357,16 @@ rt_public_upstream() {
 }
 
 # Step 7: point the vhost at the new upstream; nginx -t failure restores the old vhost.
-# Usage: rt_switch_vhost <domain> proxy|fastcgi|static <upstream-or-root> [spa]
+# Usage: rt_switch_vhost <domain> proxy|fastcgi|static <upstream-or-root> [spa (static) | doc-root (fastcgi)]
 rt_switch_vhost() {
-  local domain="$1" kind="$2" target="$3" spa="${4:-0}"
+  local domain="$1" kind="$2" target="$3" spa="${4:-0}" doc_root="${4:-public}"
   local conf backup rc=0
   conf="${STACK_ROOT}/infra/nginx/conf.d/${domain}.conf"
   backup="$(mktemp)"
   if [[ -f "${conf}" ]]; then cp -f "${conf}" "${backup}"; else : >"${backup}"; fi
   case "${kind}" in
     proxy) write_nginx_proxy_site "${domain}" "${target}" || rc=1 ;;
-    fastcgi) write_nginx_fastcgi_site "${domain}" "${target}" || rc=1 ;;
+    fastcgi) write_nginx_fastcgi_site "${domain}" "${target}" "${doc_root}" || rc=1 ;;
     static) write_nginx_static_site "${domain}" "${target}" "${spa}" || rc=1 ;;
     *) rc=1 ;;
   esac
@@ -384,9 +384,9 @@ rt_switch_vhost() {
 
 # Step 8 + 10 cleanup: activate, write cron, remove images / static folders of dropped releases.
 rt_activate_release() {
-  local domain="$1" release="$2" color="$3" upstream="$4" static_root="$5" spa="$6"
+  local domain="$1" release="$2" color="$3" upstream="$4" static_root="$5" spa="$6" doc_root="${7:-}"
   local kind value out
-  out="$(rt_py activate "${domain}" "${release}" "${color}" "${upstream}" "${static_root}" "${spa}")" || return 1
+  out="$(rt_py activate "${domain}" "${release}" "${color}" "${upstream}" "${static_root}" "${spa}" "${doc_root}")" || return 1
   rt_py cron-write "${domain}" "${release}" "${color}" || echo "[dpanel] WARNING: could not write cron.json"
   while IFS=$'\x1f' read -r kind value; do
     [[ -n "${kind}" ]] || continue

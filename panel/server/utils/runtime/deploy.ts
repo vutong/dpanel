@@ -187,6 +187,10 @@ function buildPlan(domain: string, runtime: RuntimeId, input: PlanInput): BuildP
   if (!result.ok) {
     return { ok: false, message: `Configuration has ${result.errors.length} error(s)`, errors: result.errors }
   }
+  if (result.plan.phpDocRoot) {
+    const where = result.plan.phpDocRoot === 'public' ? 'public/' : 'repository root (no public/ folder)'
+    appendSiteOpLog(domain, 'deploy', `Document root: ${where}`)
+  }
   return result
 }
 
@@ -476,15 +480,6 @@ export async function requestRuntimeSwitch(
   return { accepted: true, queued: false, op: 'deploy', runtime: info.id }
 }
 
-function isDirectory(path: string): boolean {
-  try {
-    const st = lstatSync(path)
-    return st.isDirectory() && !st.isSymbolicLink()
-  } catch {
-    return false
-  }
-}
-
 async function runRuntimeSwitch(
   domain: string,
   from: RuntimeId,
@@ -538,11 +533,6 @@ async function runRuntimeSwitch(
     const result = buildPlan(domain, to, input)
     if (!result.ok) {
       await failDeploy(domain, from, result.message + unchanged, result.errors)
-      return
-    }
-    if (to === 'php' && !isDirectory(join(stage, 'public'))) {
-      const msg = 'The PHP runtime serves public/ — the repository has no public/ folder'
-      await failDeploy(domain, from, msg + unchanged, [{ path: 'public/', message: msg }])
       return
     }
     const dotenv = snapshotRepoDotenv(stage, result.plan)

@@ -121,12 +121,14 @@ else
 fi
 
 if [[ ! -d "${APP_DIR}/.git" ]]; then
-  if [[ -d "${APP_DIR}" ]] && [[ -n "$(ls -A "${APP_DIR}" 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]]; then
+  # Only .gitkeep and empty folders (e.g. public/ made by older site-create.sh) count as empty.
+  if [[ -d "${APP_DIR}" ]] && [[ -n "$(find "${APP_DIR}" -mindepth 1 ! -type d ! -path "${APP_DIR}/.gitkeep" -print -quit 2>/dev/null)" ]]; then
     github_log "ERROR: apps/${DOMAIN} has files but no git repository — empty it (File manager) or remove the repository URL"
     exit 1
   fi
   mkdir -p "${APP_DIR}"
   rm -f "${APP_DIR}/.gitkeep"
+  find "${APP_DIR}" -mindepth 1 -depth -type d -empty -delete 2>/dev/null || true
   github_git_in "${APP_DIR}" -c init.defaultBranch=main init -q "${APP_DIR}"
   github_git_in "${APP_DIR}" -C "${APP_DIR}" remote add origin "${REMOTE}"
   github_log "New checkout in apps/${DOMAIN}"

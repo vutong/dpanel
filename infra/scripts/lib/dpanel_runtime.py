@@ -27,6 +27,14 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 DOMAIN_RE = re.compile(r"^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$")
 
 
+PHP_DOC_ROOTS = ("public", ".")
+
+
+def php_doc_root(value):
+    """PHP document root inside apps/<domain>/: 'public' or '.'; anything else (old plans) → 'public'."""
+    return value if value in PHP_DOC_ROOTS else "public"
+
+
 def die(msg, code=1):
     sys.stderr.write("[dpanel] ERROR: %s\n" % msg)
     sys.exit(code)
@@ -203,6 +211,8 @@ def cmd_plan_get(domain, release, field):
         print((plan.get("static") or {}).get("output") or "")
     elif field == "static.spa":
         print("1" if (plan.get("static") or {}).get("spa") else "0")
+    elif field == "php.docRoot":
+        print(php_doc_root(plan.get("phpDocRoot")))
     elif field == "upstream":
         # Filled by the caller with the color; here only name + port of the public service.
         s = public_service(plan)
@@ -326,8 +336,11 @@ def cmd_compose(domain, release, color, out_path):
     print(rel_net)
 
 
-def cmd_activate(domain, release, color, upstream, static_root, spa):
-    """Mark release active (others → previous), keep 3 previous, print images to remove."""
+def cmd_activate(domain, release, color, upstream, static_root, spa, doc_root=""):
+    """Mark release active (others → previous), keep 3 previous, print images to remove.
+
+    doc_root: PHP document root the vhost was written with (php runtime only).
+    """
     st = read_state(domain)
     target = None
     for r in st["releases"]:
@@ -348,6 +361,10 @@ def cmd_activate(domain, release, color, upstream, static_root, spa):
     st["activeUpstream"] = upstream or None
     st["activeStaticRoot"] = static_root or None
     st["activeStaticSpa"] = spa == "1"
+    if st.get("runtime") == "php":
+        st["activeDocRoot"] = php_doc_root(doc_root)
+    else:
+        st.pop("activeDocRoot", None)
     st["lastErrors"] = []
 
     ordered = sorted(st["releases"], key=lambda r: r.get("createdAt", ""), reverse=True)

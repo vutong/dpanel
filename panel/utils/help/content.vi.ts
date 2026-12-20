@@ -88,8 +88,8 @@ const contentVi: HelpContent = {
       useFor: ['Laravel, WordPress, PHP thuần.'],
       notFor: ['App cần tiến trình PHP chạy liên tục (Swoole, RoadRunner) → dùng Docker.'],
       repoNeeds: [
-        'Thư mục public/ có index.php (web root).',
-        'WordPress: đặt WordPress bên trong public/.',
+        'index.php ở gốc (WordPress, PHP thuần) hoặc trong public/ (Laravel). Không cần chuyển code: có public/ thì nginx phục vụ public/, không có thì phục vụ gốc repo — chọn lại mỗi lần Deploy.',
+        'Web root = gốc repo: dotfile (.env, .git), vendor/, node_modules/, composer.json/lock và package.json bị nginx chặn.',
         'Gói Composer: commit vendor/ hoặc tải lên.'
       ],
       setup: [
@@ -113,7 +113,10 @@ const contentVi: HelpContent = {
           problem: 'Permission denied (publickey)',
           fix: 'Repo private: thêm deploy key vào GitHub. Xem Help → Deploy → Repo private.'
         },
-        { problem: '404 ở mọi trang', fix: 'File chưa nằm trong public/.' },
+        {
+          problem: '404 ở mọi trang',
+          fix: 'Xem dòng "Document root" trong deploy log. Có thư mục public/ thừa (không có index.php) cạnh index.php ở gốc thì xóa nó rồi Deploy lại.'
+        },
         { problem: '403 / không ghi được upload', fix: 'Bấm Fix permissions trên trang site.' },
         {
           problem: 'Không kết nối được database',

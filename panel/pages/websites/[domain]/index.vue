@@ -177,11 +177,11 @@
         <h2 class="section-title">PHP setup</h2>
         <ol class="php-setup">
           <li>
-            Web root is <code>public/</code>. Example:
-            <pre class="php-tree" aria-label="Example directory tree">├── .gitignore
-├── README.md
-└── public/
-    └── index.php</pre>
+            Web root is <code>public/</code> when the repository has one (Laravel), otherwise the repository root
+            (WordPress, plain PHP) — chosen at each Deploy. Both work:
+            <pre class="php-tree" aria-label="Example directory trees">├── index.php          ├── composer.json
+└── wp-content/        └── public/
+                           └── index.php</pre>
           </li>
           <li>
             Turn on <strong>Integrations → Database access</strong>, then set <code>DB_HOST</code> to
@@ -574,7 +574,7 @@ const switchConfirm = ref('')
 const switchOptions = computed(() => availableRuntimes().filter((r) => r.id !== site.value?.runtime))
 const SWITCH_NEEDS: Record<string, string> = {
   node: 'Needs package.json in the repository (built with the Node preset).',
-  php: 'Needs a public/ folder in the repository (nginx serves public/).',
+  php: 'Needs index.php or composer.json in the repository (nginx serves public/ if present, else the repository root).',
   docker: 'Needs dpanel.yml with runtime: docker in the repository.',
   compose: 'Needs dpanel.yml with runtime: compose in the repository.',
   image: 'Needs dpanel.yml with runtime: image in the repository, and an image tag.',

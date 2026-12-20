@@ -7,6 +7,9 @@ export type ManifestRuntime = 'docker' | 'compose' | 'image' | 'static'
 
 export type Color = 'blue' | 'green'
 
+/** PHP document root relative to apps/<domain>/ (shell scripts accept only these two values). */
+export type PhpDocRoot = 'public' | '.'
+
 /** One validation error (manifest.md §7). */
 export type ManifestError = {
   path: string
@@ -117,6 +120,11 @@ export type Plan = {
   cron: ManifestCron[]
   static: { build: string | null; output: string; spa: boolean } | null
   /**
+   * PHP only: nginx document root inside apps/<domain>/ — 'public' when the repo has public/,
+   * '.' (repository root) otherwise. Missing in plans written before this field → 'public'.
+   */
+  phpDocRoot?: PhpDocRoot
+  /**
    * Repo `.env` of this release's commit: secret envelope (secrets.ts) of JSON { NAME: value }.
    * null when the repo has none or no service has `repoEnv`. Read by site-secrets.mjs compose-env.
    */
@@ -152,6 +160,8 @@ export type RuntimeState = {
   /** Absolute path seen by nginx (static runtime). */
   activeStaticRoot: string | null
   activeStaticSpa: boolean
+  /** PHP only: document root of the active release (Plan.phpDocRoot). Missing → 'public'. */
+  activeDocRoot?: PhpDocRoot
   releases: ReleaseRecord[]
   lastErrors: ManifestError[]
   updatedAt: string

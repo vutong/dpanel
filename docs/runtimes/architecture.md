@@ -19,7 +19,7 @@ Mọi runtime đều trả lời được hai điều này, nên nginx, routing,
 | Runtime | Dùng cho | Build | Chạy | Giai đoạn |
 |---|---|---|---|---|
 | `node` | Nuxt, Nitro | Build image từ Dockerfile preset `infra/docker/presets/node` (Node 22, `npm ci`, `npm run build`, chạy user `node`) | `node .output/server/index.mjs`, cổng 3000, nhóm biến `app` | 6 (làm lại) |
-| `php` | Laravel, WordPress | Image preset `infra/docker/presets/php` (build một lần, dùng chung image) | Mỗi site một container php-fpm `dpsite-<slug>-php`, bind mount `apps/<domain>`, root `apps/<domain>/public`. Deploy tạo lại container (gián đoạn ngắn, không blue/green) | 6 (làm lại) |
+| `php` | Laravel, WordPress | Image preset `infra/docker/presets/php` (build một lần, dùng chung image) | Mỗi site một container php-fpm `dpsite-<slug>-php`, bind mount `apps/<domain>`, root `apps/<domain>/public` nếu repo có `public/`, ngược lại `apps/<domain>` (chọn lúc Deploy: `plan.phpDocRoot`). Deploy tạo lại container (gián đoạn ngắn, không blue/green) | 6 (làm lại) |
 | `docker` | Một service bất kỳ: Go, Python, Rust, Java, Next.js... | `docker build` từ Dockerfile trong repo | Container từ image vừa build | 1 |
 | `compose` | Nhiều service: api, web, worker | Build từng service | Một service công khai, các service còn lại chỉ dùng nội bộ | 2 |
 | `image` | Image đã build sẵn (GHCR, Docker Hub) | Không build trên VPS | Pull rồi chạy | 4 |

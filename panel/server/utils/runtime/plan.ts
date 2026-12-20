@@ -3,7 +3,7 @@ import { join, relative, sep, isAbsolute } from 'node:path'
 import { containerName, localImageRef, phpContainerName } from './names'
 import { splitResources, type SiteCeiling } from './resources'
 import type { CheckPath, PathCheck } from './manifest'
-import type { Manifest, ManifestError, Plan, PlanService, RuntimeId } from './types'
+import type { Manifest, ManifestError, PhpDocRoot, Plan, PlanService, RuntimeId } from './types'
 
 /**
  * Turn a validated manifest (or a node/php preset) into a deploy plan.
@@ -216,8 +216,21 @@ export function nodePresetPlan(input: PlanInput): PlanResult {
   }
 }
 
-/** PHP preset (giai đoạn 6, D7): one php-fpm container per site, app folder bind-mounted. */
+/**
+ * PHP preset (giai đoạn 6, D7): one php-fpm container per site, app folder bind-mounted.
+ * Document root: public/ when the repo has it (Laravel, Symfony), else the repository root
+ * (WordPress, plain PHP) — the repo never has to be reorganised for dpanel.
+ */
 export function phpPresetPlan(input: PlanInput): PlanResult {
+  const check = makeRepoPathChecker(input.appDir)
+  const pub = check('public')
+  if (pub === 'outside') {
+    return { ok: false, errors: [{ path: 'public/', message: 'public/ is a link to a path outside the repository' }] }
+  }
+  // An empty public/ (made by site-create for upload-only sites) must not hide index.php at the root.
+  const pubHasIndex = check('public/index.php') === 'file' || check('public/index.html') === 'file'
+  const rootHasIndex = check('index.php') === 'file'
+  const phpDocRoot: PhpDocRoot = pub === 'dir' && (pubHasIndex || !rootHasIndex) ? 'public' : '.'
   const presetDir = join(input.stackRoot, 'infra', 'docker', 'presets', 'php')
   const split = splitResources([{ name: 'php', memoryMb: null, cpus: null }], input.ceiling)
   const name = phpContainerName(input.nameSlug)
@@ -249,7 +262,8 @@ export function phpPresetPlan(input: PlanInput): PlanResult {
       ],
       hooks: { preSwitch: [], postDeploy: [] },
       cron: [],
-      static: null
+      static: null,
+      phpDocRoot
     }
   }
 }

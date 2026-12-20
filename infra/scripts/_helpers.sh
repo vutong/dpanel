@@ -488,24 +488,40 @@ server {
 EOT
 }
 
-# PHP preset: nginx serves apps/<domain>/public, PHP goes to the site's own php-fpm container.
+# PHP preset: PHP goes to the site's own php-fpm container. Document root (plan phpDocRoot):
+#   public → apps/<domain>/public (repo has public/: Laravel, Symfony)
+#   .      → apps/<domain>        (repo root: WordPress, plain PHP); Composer files are hidden.
+# Usage: write_nginx_fastcgi_site <domain> <upstream> [public|.]
 write_nginx_fastcgi_site() {
-  local domain="$1" upstream="$2"
-  local names
+  local domain="$1" upstream="$2" doc_root="${3:-public}"
+  local names root deny_root=""
   [[ "${upstream}" =~ ^[a-z0-9][a-z0-9.-]*:[0-9]{1,5}$ ]] || { echo "[dpanel] ERROR: bad upstream ${upstream}" >&2; return 1; }
   names="$(site_server_names "${domain}")" || return 1
+  case "${doc_root}" in
+    .)
+      root="/var/www/apps/${domain}"
+      deny_root='
+    location ~ ^/(vendor|node_modules)(/|$) {
+        return 404;
+    }
+    location ~ ^/(composer\.(json|lock)|package(-lock)?\.json|dpanel\.yml)$ {
+        return 404;
+    }'
+      ;;
+    *) root="/var/www/apps/${domain}/public" ;;
+  esac
   _nginx_write_vhost_file "${domain}" <<EOT
 server {
     listen 80;
     server_name ${names};
-    root /var/www/apps/${domain}/public;
+    root ${root};
     index index.php index.html;
     resolver 127.0.0.11 valid=10s ipv6=off;
     client_max_body_size 64m;
 
     location ~ /\.(?!well-known) {
         return 404;
-    }
+    }${deny_root}
     location / {
         try_files \$uri \$uri/ /index.php?\$query_string;
     }
@@ -561,7 +577,7 @@ site_write_vhost() {
       ;;
     php)
       if [[ -n "${upstream}" ]]; then
-        write_nginx_fastcgi_site "${domain}" "${upstream}"
+        write_nginx_fastcgi_site "${domain}" "${upstream}" "$(rt_state_get "${domain}" activeDocRoot)"
       else
         write_nginx_pending_site "${domain}"
       fi

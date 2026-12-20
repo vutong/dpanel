@@ -86,8 +86,9 @@
         A site operation is running. Changing files now can race the job — wait until it finishes if you can.
       </div>
       <div v-if="listing.runtime === 'php' && !listing.hasPublicDir" class="alert alert-info">
-        Nginx document root is <code>apps/{{ listing.domain }}/public</code>. Create a <code>public</code> folder or PHP
-        will not serve this site.
+        No <code>public</code> folder: nginx serves <code>apps/{{ listing.domain }}</code> itself (WordPress, plain PHP).
+        Laravel-style apps with a <code>public</code> folder are served from it instead — the document root is chosen
+        at each Deploy.
       </div>
       <p v-if="listing.hasGithub" class="fm-warn">
         Deploy checks out the repository again and overwrites tracked files changed here.

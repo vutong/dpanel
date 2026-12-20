@@ -130,10 +130,16 @@ cron:
 
 export const CODE_PHP_TREE: HelpCode = {
   lang: 'text',
-  code: `├── composer.json
+  code: `# Laravel / Symfony — web root is public/
+├── composer.json
 ├── vendor/            # commit it or upload it — dpanel does not run composer
 └── public/
-    └── index.php      # web root`
+    └── index.php
+
+# WordPress / plain PHP — no public/, web root is the repository root
+├── index.php
+├── wp-config.php
+└── wp-content/`
 }
 
 export const CODE_PHP_DB: HelpCode = {
@@ -232,8 +238,8 @@ const contentEn: HelpContent = {
       useFor: ['Laravel, WordPress, plain PHP.'],
       notFor: ['Apps that need a long-running PHP process (Swoole, RoadRunner) → use Docker.'],
       repoNeeds: [
-        'A public/ folder with index.php (the web root).',
-        'WordPress: put WordPress inside public/.',
+        'index.php at the root (WordPress, plain PHP) or in public/ (Laravel). No need to move code: with public/ nginx serves public/, without it nginx serves the repository root — chosen at each Deploy.',
+        'Web root = repository root: dotfiles (.env, .git), vendor/, node_modules/, composer.json/lock and package.json are blocked by nginx.',
         'Composer packages: commit vendor/ or upload it.'
       ],
       setup: [
@@ -257,7 +263,10 @@ const contentEn: HelpContent = {
           problem: 'Permission denied (publickey)',
           fix: 'Private repo: add the deploy key on GitHub. See Help → Deploy → Private repository.'
         },
-        { problem: '404 on every page', fix: 'Files are not inside public/.' },
+        {
+          problem: '404 on every page',
+          fix: 'Check the "Document root" line in the deploy log. A stray public/ folder (without index.php) next to index.php at the root: remove it, then Deploy again.'
+        },
         { problem: '403 / cannot write uploads', fix: 'Use Fix permissions on the site page.' },
         {
           problem: 'Database connection refused',

@@ -78,13 +78,15 @@ PY
 mkdir -p "${APP_DIR}"
 if [[ -z "${GITHUB_URL}" && -z "$(ls -A "${APP_DIR}" 2>/dev/null || true)" ]]; then
   case "${RUNTIME}" in
-    php) echo "Upload your PHP app here (nginx serves public/)" >"${APP_DIR}/.gitkeep" ;;
+    php) echo "Upload your PHP app here (nginx serves public/ if present, else this folder — chosen at Deploy)" >"${APP_DIR}/.gitkeep" ;;
     image) echo "Optional: dpanel.yml for the image runtime" >"${APP_DIR}/.gitkeep" ;;
     *) echo "Upload code with dpanel.yml (or set a GitHub repository), then Deploy" >"${APP_DIR}/.gitkeep" ;;
   esac
 fi
 if [[ "${RUNTIME}" == "php" ]]; then
-  mkdir -p "${APP_DIR}/public"
+  # With a GitHub repository the first deploy checks out into an empty folder; the document root
+  # (public/ or the repository root) is chosen at deploy time.
+  if [[ -z "${GITHUB_URL}" ]]; then mkdir -p "${APP_DIR}/public"; fi
   site_fix_permissions "${DOMAIN}" quick || true
 fi
 

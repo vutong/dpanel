@@ -181,12 +181,12 @@ Nội dung chính thức nằm ở `panel/utils/help/content.en.ts` và `content
 Nội dung chính thức ở mục `runtimes.php` của hai file nội dung. Tóm tắt:
 
 - **Summary:** Serves PHP files with a PHP-FPM 8.3 container dedicated to this site.
-- **Your repo needs:** a `public/` folder with `index.php`; WordPress inside `public/`; `vendor/` committed or uploaded.
+- **Your repo needs:** `index.php` at the root (WordPress, plain PHP) or in `public/` (Laravel) — document root chosen at each Deploy (`public/` if present, else repo root; dotfiles, `vendor/`, `node_modules/`, `composer.*`, `package*.json` blocked); `vendor/` committed or uploaded.
 - **Setup:** Create website → Runtime **PHP** → optional GitHub URL → upload with **File manager** or **Deploy** → database: **Integrations** → **Database access** → On, then MariaDB → Create database.
 - **Port:** none, nginx talks to the site PHP-FPM container.
 - **Env:** the app's own config file (`.env` of Laravel, `wp-config.php`).
 - **Deploy:** pulls the latest commit and re-creates the PHP container (short interruption). No build step.
-- **Troubleshooting:** 404 (files not in `public/`), 403 (**Fix permissions**), DB refused (**Database access**), 502 (Deploy again), Composer class not found.
+- **Troubleshooting:** 404 (check "Document root" in the deploy log; stray `public/` without `index.php`), 403 (**Fix permissions**), DB refused (**Database access**), 502 (Deploy again), Composer class not found.
 
 ### 6.4. Docker (giai đoạn 1)
 

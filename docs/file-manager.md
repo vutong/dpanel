@@ -56,7 +56,7 @@ Copy UI: English.
 - Panel mount cả stack (`.:/opt/stack`).
 - `.env` editor Node (`site-env.ts`) — tile Environment vẫn **chỉ Node**.
 - `getAppDirSizeBytes` / `diskGb` (Docker `storage_opt` không chặn bind-mount `apps/`).
-- Nginx 64m; PHP root luôn `public/`.
+- Nginx 64m; PHP root: `public/` nếu repo có (có `index.php`, hoặc gốc không có `index.php`), ngược lại gốc `apps/<domain>/` — chọn lúc Deploy (`plan.phpDocRoot` → state `activeDocRoot`).
 
 ---
 
@@ -71,7 +71,6 @@ Copy UI: English.
 - Share public link, SFTP/FTP.
 - API keys cho files.
 - Browse ngoài `apps/<domain>/`.
-- Auto-symlink `public → .` khi WP không có `public/`.
 - CSRF token riêng cho FM.
 - Chunked / resumable upload; lock chống race 2 upload.
 - Mở tile Environment cho PHP.

@@ -153,7 +153,7 @@ Không có migrate (D6). Thứ tự:
 2. **Preset `php` (D7):**
    - Mỗi site một container `dpsite-<slug>-php`, image từ `infra/docker/presets/php/` (dựa trên `infra/docker/php` hiện có).
    - Bind mount `apps/<domain>` để File manager, upload, WordPress ghi file vẫn chạy.
-   - nginx phục vụ file tĩnh từ `/var/www/apps/<domain>/public`, `fastcgi_pass dpsite-<slug>-php:9000` qua network của site.
+   - nginx phục vụ file tĩnh từ `/var/www/apps/<domain>/public` (repo có `public/`) hoặc `/var/www/apps/<domain>` (không có — WordPress, PHP thuần; chặn dotfile, `vendor/`, `composer.*`), `fastcgi_pass dpsite-<slug>-php:9000` qua network của site.
    - Deploy là git pull + restart container. Không có blue/green.
    - Database vẫn qua "Database access".
 3. **Chặn cập nhật khi còn site cũ:**

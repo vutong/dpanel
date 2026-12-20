@@ -102,16 +102,23 @@ rt_health_check "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}" || fail "Health check fa
 
 upstream="$(rt_public_upstream "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}")" || fail "No public service in plan"
 kind="proxy"
-[[ "${RUNTIME}" == "php" ]] && kind="fastcgi"
+doc_root=""
+if [[ "${RUNTIME}" == "php" ]]; then
+  kind="fastcgi"
+  # PHP runs the files on disk (bind mount), which rollback does not change: keep the document
+  # root of what is checked out now, not the one recorded in the older plan.
+  doc_root="$(rt_state_get "${DOMAIN}" activeDocRoot)"
+  [[ -n "${doc_root}" ]] || doc_root="$(rt_py plan-get "${DOMAIN}" "${RELEASE}" php.docRoot)"
+fi
 status "Switching nginx…"
 site_ops_lock_acquire
-if ! rt_switch_vhost "${DOMAIN}" "${kind}" "${upstream}"; then
+if ! rt_switch_vhost "${DOMAIN}" "${kind}" "${upstream}" "${doc_root}"; then
   site_ops_lock_release
   fail "nginx rejected the configuration"
 fi
 site_ops_lock_release
 
-rt_activate_release "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}" "${upstream}" "" 0 || fail "Could not record the active release"
+rt_activate_release "${DOMAIN}" "${RELEASE}" "${NEW_COLOR}" "${upstream}" "" 0 "${doc_root}" || fail "Could not record the active release"
 FINALIZED=1
 log "Release ${RELEASE} is live (${upstream})"
 
