@@ -392,6 +392,15 @@ install_security_packages() {
     || log "Warning: security package install failed — install from panel Security menu"
 }
 
+# Cloudflare Tunnel client (Settings → Tunnels). Installed by default; tunnels are added in the panel.
+install_cloudflared() {
+  [[ "${DPANEL_SKIP_CLOUDFLARED:-}" == "1" ]] && return
+  command -v cloudflared >/dev/null 2>&1 && return
+  log "Installing cloudflared (Cloudflare Tunnel)"
+  STACK_ROOT="${STACK_ROOT}" bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" install >/dev/null 2>&1 \
+    || log "Warning: cloudflared install failed — install from panel Settings → Tunnels"
+}
+
 probe_host_disk() {
   if [[ ! -x "${STACK_ROOT}/infra/scripts/host-disk-probe.sh" ]]; then
     return
@@ -510,6 +519,7 @@ bash "${STACK_ROOT}/infra/scripts/nginx-reload.sh" || die "nginx configuration f
 wait_for_healthy_stack
 
 install_security_packages
+install_cloudflared
 probe_host_disk
 
 if [[ -f "${STACK_ROOT}/infra/scripts/health-check.sh" ]]; then

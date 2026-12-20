@@ -495,6 +495,14 @@ converted="$(rt_secrets migrate 2>>"${INSTALL_LOG}" || echo "?")"
 
 [[ -n "${NEW_VER}" ]] && set_env_version "${NEW_VER}"
 
+# Cloudflare Tunnel client (Settings → Tunnels) — installed by default when missing. Host package
+# only: not part of the rollback snapshot (does not touch stack files).
+if [[ "${DPANEL_SKIP_CLOUDFLARED:-}" != "1" ]] && ! command -v cloudflared >/dev/null 2>&1; then
+  log "Installing cloudflared (Cloudflare Tunnel)..."
+  bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" install >> "${INSTALL_LOG}" 2>&1 \
+    || log "Warning: cloudflared install failed — install from panel Settings → Tunnels"
+fi
+
 systemctl start unattended-upgrades.service unattended-upgrades.timer 2>/dev/null || true
 
 if [[ "${SKIP_HEALTH_FIX}" -eq 0 && -f "${STACK_ROOT}/infra/scripts/health-check.sh" ]]; then

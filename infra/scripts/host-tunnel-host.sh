@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Cloudflare Tunnel (cloudflared) on the VPS host. Runs as root ON THE HOST — call it through
+# host-tunnel.sh (panel container → chroot) or directly from install.sh / update.sh.
+#
+# Every tunnel is its own systemd unit dpanel-tunnel-<tunnel-uuid>.service running
+#   cloudflared --no-autoupdate tunnel run
+# with TUNNEL_TOKEN read from /etc/cloudflared/dpanel/<tunnel-uuid>.env (root, 0600), so several
+# tunnels can run side by side (`cloudflared service install <token>` only allows one).
+#
+# Usage:
+#   host-tunnel-host.sh install            install cloudflared if missing (apt repo, .deb fallback)
+#   host-tunnel-host.sh status             JSON: installed, version, units, legacy service
+#   host-tunnel-host.sh add <uuid>         token from $STACK_ROOT/data/panel/tunnel-tmp/<uuid>.token
+#   host-tunnel-host.sh restart <uuid>
+#   host-tunnel-host.sh remove <uuid>
+#   host-tunnel-host.sh logs <uuid>
+set -euo pipefail
+
+STACK_ROOT="${STACK_ROOT:-/opt/stack}"
+ACTION="${1:-status}"
+ID="${2:-}"
+ETC_DIR="/etc/cloudflared/dpanel"
+UNIT_PREFIX="dpanel-tunnel-"
+TMP_DIR="${STACK_ROOT}/data/panel/tunnel-tmp"
+
+json_str() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
+fail() {
+  local msg
+  msg="$(printf '%s' "$*" | json_str)"
+  echo "{\"ok\":false,\"error\":${msg}}"
+  exit 1
+}
+
+valid_id() { [[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; }
+unit_name() { echo "${UNIT_PREFIX}$1.service"; }
+cf_bin() { command -v cloudflared 2>/dev/null || true; }
+
+install_cloudflared() {
+  [[ -n "$(cf_bin)" ]] && return 0
+  export DEBIAN_FRONTEND=noninteractive
+  local apt=(apt-get -o DPkg::Lock::Timeout=180 -qq)
+  mkdir -p --mode=0755 /usr/share/keyrings
+  if curl -fsSL --max-time 30 https://pkg.cloudflare.com/cloudflare-public-v2.gpg \
+      -o /usr/share/keyrings/cloudflare-public-v2.gpg; then
+    echo 'deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main' \
+      > /etc/apt/sources.list.d/cloudflared.list
+    "${apt[@]}" update >/dev/null 2>&1 || true
+    "${apt[@]}" install -y cloudflared >/dev/null 2>&1 || true
+  fi
+  if [[ -z "$(cf_bin)" ]]; then
+    # Fallback: the release .deb from GitHub.
+    local arch deb
+    arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
+    deb="$(mktemp --suffix=.deb)"
+    if curl -fsSL --max-time 120 -o "${deb}" \
+        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch}.deb"; then
+      dpkg -i "${deb}" >/dev/null 2>&1 || "${apt[@]}" install -y -f >/dev/null 2>&1 || true
+    fi
+    rm -f "${deb}"
+  fi
+  [[ -n "$(cf_bin)" ]]
+}
+
+unit_state() { systemctl is-active "$(unit_name "$1")" 2>/dev/null || true; }
+
+journal_tail() {
+  journalctl -u "$(unit_name "$1")" -n "${2:-40}" --no-pager -o cat 2>/dev/null || true
+}
+
+status_json() {
+  local bin ver legacy units=() f id state enabled
+  bin="$(cf_bin)"
+  ver=""
+  [[ -n "${bin}" ]] && ver="$("${bin}" --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+  legacy="$(systemctl is-active cloudflared.service 2>/dev/null || true)"
+  if [[ -d "${ETC_DIR}" ]]; then
+    for f in "${ETC_DIR}"/*.env; do
+      [[ -f "${f}" ]] || continue
+      id="$(basename "${f}" .env)"
+      valid_id "${id}" || continue
+      state="$(unit_state "${id}")"
+      enabled="$(systemctl is-enabled "$(unit_name "${id}")" 2>/dev/null || true)"
+      units+=("{\"id\":\"${id}\",\"state\":\"${state:-unknown}\",\"enabled\":$([[ "${enabled}" == enabled ]] && echo true || echo false)}")
+    done
+  fi
+  local joined=""
+  if ((${#units[@]})); then joined="$(IFS=,; echo "${units[*]}")"; fi
+  echo "{\"ok\":true,\"installed\":$([[ -n "${bin}" ]] && echo true || echo false),\"version\":\"${ver}\",\"legacyService\":\"${legacy:-inactive}\",\"units\":[${joined}]}"
+}
+
+# Wait until systemd reports active (Type=notify → active means connected to Cloudflare).
+wait_active() {
+  local id="$1" i state
+  for i in $(seq 1 20); do
+    state="$(unit_state "${id}")"
+    [[ "${state}" == active ]] && return 0
+    [[ "${state}" == failed ]] && return 1
+    sleep 1
+  done
+  return 1
+}
+
+do_add() {
+  local id="$1" tokfile="${TMP_DIR}/$1.token" token bin unit
+  [[ -f "${tokfile}" ]] || fail "Token file missing"
+  token="$(tr -d '[:space:]' < "${tokfile}")"
+  rm -f "${tokfile}"
+  [[ "${token}" =~ ^[A-Za-z0-9+/=_-]{40,4096}$ ]] || fail "Invalid tunnel token"
+  install_cloudflared || fail "Could not install cloudflared"
+  bin="$(cf_bin)"
+  unit="$(unit_name "${id}")"
+
+  install -d -m 700 "${ETC_DIR}"
+  (umask 077; printf 'TUNNEL_TOKEN=%s\n' "${token}" > "${ETC_DIR}/${id}.env")
+  cat > "/etc/systemd/system/${unit}" <<EOF
+[Unit]
+Description=dpanel Cloudflare Tunnel ${id}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+EnvironmentFile=${ETC_DIR}/${id}.env
+ExecStart=${bin} --no-autoupdate tunnel run
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable "${unit}" >/dev/null 2>&1 || true
+  systemctl restart --no-block "${unit}"
+  if wait_active "${id}"; then
+    echo "{\"ok\":true,\"id\":\"${id}\",\"state\":\"active\"}"
+  else
+    local log
+    log="$(journal_tail "${id}" 15 | json_str)"
+    echo "{\"ok\":true,\"id\":\"${id}\",\"state\":\"$(unit_state "${id}")\",\"log\":${log}}"
+  fi
+}
+
+do_remove() {
+  local id="$1" unit
+  unit="$(unit_name "${id}")"
+  systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+  rm -f "/etc/systemd/system/${unit}" "${ETC_DIR}/${id}.env"
+  systemctl daemon-reload
+  systemctl reset-failed "${unit}" >/dev/null 2>&1 || true
+  echo "{\"ok\":true,\"id\":\"${id}\"}"
+}
+
+do_restart() {
+  local id="$1"
+  [[ -f "${ETC_DIR}/${id}.env" ]] || fail "Tunnel is not installed on this server"
+  systemctl restart --no-block "$(unit_name "${id}")"
+  wait_active "${id}" || true
+  echo "{\"ok\":true,\"id\":\"${id}\",\"state\":\"$(unit_state "${id}")\"}"
+}
+
+case "${ACTION}" in
+  install)
+    install_cloudflared || fail "Could not install cloudflared"
+    status_json
+    ;;
+  status) status_json ;;
+  add|remove|restart|logs)
+    valid_id "${ID}" || fail "Invalid tunnel id"
+    case "${ACTION}" in
+      add) do_add "${ID}" ;;
+      remove) do_remove "${ID}" ;;
+      restart) do_restart "${ID}" ;;
+      logs) echo "{\"ok\":true,\"log\":$(journal_tail "${ID}" 200 | json_str)}" ;;
+    esac
+    ;;
+  *) fail "Unknown action" ;;
+esac

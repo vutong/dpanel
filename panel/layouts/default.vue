@@ -43,6 +43,7 @@
         </p>
         <SidebarNavLink to="/settings/set-password" icon="lock" label="Set Password" />
         <SidebarNavLink to="/settings/api-keys" icon="key" label="API Keys" />
+        <SidebarNavLink to="/settings/tunnels" icon="cloud" label="Tunnels" />
 
         <p class="nav-section">
           <AppIcon name="shield" :size="14" class="section-icon" />

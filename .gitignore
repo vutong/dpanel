@@ -10,3 +10,5 @@ dist/
 data/panel/geoip/*.mmdb
 data/panel/geoip/*.download.tar.gz
 data/panel/geoip/.extract-*/
+data/panel/tunnels.json
+data/panel/tunnel-tmp/
