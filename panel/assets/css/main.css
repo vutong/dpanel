@@ -527,6 +527,10 @@ a.badge:hover {
   color: var(--accent);
 }
 
+.pill-err {
+  color: var(--danger);
+}
+
 .muted-pill {
   color: var(--muted);
 }

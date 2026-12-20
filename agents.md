@@ -167,6 +167,7 @@ dpanel/
 │   │   ├── site-env/<slug>/   # env group *.env.enc (mã hóa bằng DPANEL_SECRETS_KEY)
 │   │   └── site-routing/      # public domains
 │   ├── sites/<slug>/volumes/  # volume khai báo trong dpanel.yml
+│   ├── db-imports/        # file .sql / .sql.gz upload để import (<id>.data + .json + .log)
 │   ├── mariadb/
 │   │   └── volume/            # dữ liệu MySQL persistent
 │   └── redis/
@@ -225,6 +226,7 @@ dpanel/
 - **MariaDB:** panel không dùng MySQL (`sites.json`, `auth.json`). MariaDB dùng được cho mọi runtime có container khi site bật **Database access** (network `dpsite-<ns>-db`, host `mariadb`; mỗi DB bắt buộc gắn 1 website — `siteDomain` trong `databases.json`); xóa website → soft-delete 24h rồi purge (DB/user liên kết giữ đến lúc xóa vĩnh viễn). **Không** tạo database/user mặc định `dpanel` khi cài mới.
 - **Website delete:** soft 24h (`pendingDeleteAt`) — offline nginx/container, có Restore; hết hạn hoặc Delete forever → purge sạch như trước.
 - **`dpanel update` có rollback:** script cài sẵn chỉ clone rồi chạy `update.sh` vừa tải; bản đó chụp snapshot `data/update-backups/<id>/` (code stack, `.env`, `compose.d/`, panel đã build bằng hardlink, `api-keys.json`/`version.json`/`site-env/`, image đang chạy tag `dpanel-rollback/<service>:<id>`) **trước** khi rsync. Lỗi ở bất kỳ bước nào sau đó, Ctrl-C/SSH rớt, hoặc panel không trả `/api/ping` qua nginx ở cuối → `update-rollback.sh` (bản copy trong snapshot) khôi phục, exit 3 (exit 4 nếu rollback cũng lỗi). Giữ 1 snapshot hoàn chỉnh (snapshot dở bị xóa); rollback xóa image do bản lỗi build; tay: `sudo dpanel update-rollback [id]`. Thêm bước update mới mà sửa file ngoài danh sách trên thì phải bổ sung vào snapshot (`take_snapshot`) và `update-rollback.sh`. Site container (`dpsite-*`), `apps/<domain>`, DB không thuộc snapshot (update không đụng).
+- **Import database** (Databases → Import database): upload chia chunk 16 MB (dưới giới hạn nginx 64m / Cloudflare 100 MB) vào `data/db-imports/` (`server/utils/db-imports.ts`); import chạy nền `infra/scripts/db-import.sh` = `mariadb -u root <db> < file` (stream qua `lib/db_import_stream.py`, tự gunzip, ghi progress), mật khẩu root chỉ nằm trong container mariadb. Mỗi lúc 1 import; file upload dở cùng tên + size thì resume.
 - **Backup:** chưa triển khai — không tạo `data/mariadb/backup/`; `infra/scripts/backup.sh` là placeholder.
 - Không SSL local trừ khi user yêu cầu (Cloudflare SSL phía trước; nginx stack chỉ HTTP :80).
 - **Runtime đa dự án và menu Help (đã triển khai giai đoạn 0–6, chưa kiểm tra):** tài liệu ở `docs/runtimes/` (bắt đầu từ `docs/runtimes/README.md`). Triển khai liền các giai đoạn theo `docs/runtimes/implementation-plan.md`. Các quyết định D1–D10 ở mục 1 của file đó là bắt buộc. Chỗ chưa rõ thì ghi câu hỏi vào `docs/runtimes/decision-log.md`, gác lại, làm phần rõ ràng trước, cuối cùng hỏi một lần. Runtime chuyển sang `available` thì phải có nội dung Help trong cùng thay đổi (`docs/runtimes/help-menu.md`, mục "Quy tắc cập nhật").
