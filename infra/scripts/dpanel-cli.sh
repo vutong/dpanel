@@ -38,6 +38,8 @@ Update
                              One command: sync, rebuild, health --fix, nginx-reload (sudo)
   update-check               Compare installed vs latest version (sudo)
   update-panel               Rebuild panel UI only — no git pull (sudo)
+  migrate-legacy [--dry-run] [domain…]
+                             One-off: move websites of an older dpanel to the new runtime (sudo)
   deploy                     docker compose build && up -d
 
 Services
@@ -109,6 +111,13 @@ case "${CMD}" in
     require_root update
     ensure_update_script
     exec bash "${STACK_ROOT}/infra/scripts/update.sh" "${@:2}"
+    ;;
+  migrate-legacy)
+    # One-off: websites of a pre-runtime dpanel → runtime model (infra/scripts/migrate-legacy-sites.sh).
+    require_root migrate-legacy
+    mig="${STACK_ROOT}/infra/scripts/migrate-legacy-sites.sh"
+    [[ -f "${mig}" ]] || { echo "[dpanel] Nothing to migrate (migration script is not part of this version)" >&2; exit 1; }
+    exec bash "${mig}" "${@:2}"
     ;;
   update-check|update-check-only)
     require_root update-check

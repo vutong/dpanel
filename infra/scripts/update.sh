@@ -64,9 +64,13 @@ PANEL_DOMAIN="${PANEL_DOMAIN:?PANEL_DOMAIN not set in .env}"
 DPANEL_REPO="${DPANEL_REPO:-https://github.com/vutong/dpanel.git}"
 DPANEL_BRANCH="${DPANEL_BRANCH:-main}"
 
-# Sites created before the runtime model (no data/panel/site-runtime/<slug>.json) cannot be
-# migrated (D6). Stop before any other step; the user deletes them first, then updates.
+# Sites created before the runtime model (no data/panel/site-runtime/<slug>.json).
+# With the one-off migrate-legacy-sites.sh (argument: its path in the new code) the update goes on —
+# those sites are offline until `sudo dpanel migrate-legacy`. Without it: stop (D6), delete them first.
+LEGACY_MIGRATE_REL="infra/scripts/migrate-legacy-sites.sh"
+LEGACY_SITES_FOUND=0
 check_legacy_sites() {
+  local migrate_script="${1:-}"
   local list
   [[ -f "${STACK_ROOT}/data/panel/sites.json" ]] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
@@ -87,6 +91,13 @@ for s in sites if isinstance(sites, list) else []:
 PY
 )"
   [[ -n "${list}" ]] || return 0
+  if [[ -n "${migrate_script}" && -f "${migrate_script}" ]]; then
+    LEGACY_SITES_FOUND=1
+    log "WARNING: these websites were created by an older dpanel — offline from this update until migrated:"
+    printf '%s\n' "${list}" | while IFS= read -r line; do log "${line}"; done
+    log "Files, databases and API keys are kept. After the update: sudo dpanel migrate-legacy --dry-run, then sudo dpanel migrate-legacy"
+    return 0
+  fi
   log "ERROR: these websites were created by an older dpanel and cannot be migrated:"
   printf '%s\n' "${list}" | while IFS= read -r line; do log "${line}"; done
   log "Delete them in the panel (Websites → Delete forever) or with: sudo bash ${STACK_ROOT}/infra/scripts/site-delete.sh <domain> --purge"
@@ -165,7 +176,10 @@ if [[ -n "${REMOTE_VER}" && -n "${LOCAL_VER}" && "${LOCAL_VER}" == "${REMOTE_VER
   log "Continuing (rebuild/restart requested)"
 fi
 
-check_legacy_sites
+# Phase 1 checks after downloading (the new code decides whether migration is possible).
+if [[ "${DPANEL_UPDATE_REEXEC:-}" == 1 ]]; then
+  check_legacy_sites "${STACK_ROOT}/${LEGACY_MIGRATE_REL}"
+fi
 
 # Phase 1: download + rsync, then re-exec so build/nginx use the new scripts on disk.
 if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
@@ -183,6 +197,8 @@ if [[ "${DPANEL_UPDATE_REEXEC:-}" != 1 ]]; then
   log "Downloading source..."
   git clone --depth 1 --branch "${DPANEL_BRANCH}" "${DPANEL_REPO}" "${CLONE_TMP}" >> "${INSTALL_LOG}" 2>&1 \
     || die "git clone failed — check ${INSTALL_LOG}"
+
+  check_legacy_sites "${CLONE_TMP}/${LEGACY_MIGRATE_REL}"
 
   systemctl stop unattended-upgrades.service unattended-upgrades.timer 2>/dev/null || true
 
@@ -234,6 +250,14 @@ NEW_VER="$(grep -E '^INSTALLER_VERSION=' "${STACK_ROOT}/install.sh" | head -1 | 
 # shellcheck source=_helpers.sh
 source "${STACK_ROOT}/infra/scripts/_helpers.sh"
 ensure_python3 >> "${INSTALL_LOG}" 2>&1 || log "Warning: python3 not available — some scripts may fail"
+
+# One-off (remove with migrate-legacy-sites.sh): save global API keys before they are dropped
+# below, park old vhosts (their upstreams disappear and would make nginx -t fail).
+if [[ "${LEGACY_SITES_FOUND}" -eq 1 && -f "${STACK_ROOT}/${LEGACY_MIGRATE_REL}" ]]; then
+  log "Preparing legacy websites for migration..."
+  bash "${STACK_ROOT}/${LEGACY_MIGRATE_REL}" --prepare >> "${INSTALL_LOG}" 2>&1 \
+    || die "Legacy preparation failed — see ${INSTALL_LOG}"
+fi
 
 # MariaDB: only root — no default dpanel database/user (panel uses JSON files).
 if [[ -f "${STACK_ROOT}/.env" ]]; then
@@ -344,3 +368,6 @@ run_nginx_reload
 
 log "Update complete — version ${NEW_VER:-${REMOTE_VER:-?}}"
 log "Panel: http://${PANEL_DOMAIN}"
+if [[ "${LEGACY_SITES_FOUND}" -eq 1 && -f "${STACK_ROOT}/${LEGACY_MIGRATE_REL}" ]]; then
+  log "NEXT: legacy websites are offline — run: sudo dpanel migrate-legacy --dry-run, then sudo dpanel migrate-legacy"
+fi
