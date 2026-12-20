@@ -204,7 +204,7 @@ type UsersResponse = {
 const PERMS: { id: SitePerm; label: string; hint: string }[] = [
   { id: 'view', label: 'View', hint: 'See the site, status and logs' },
   { id: 'deploy', label: 'Deploy', hint: 'Deploy, rollback, apply, suspend, fix permissions' },
-  { id: 'config', label: 'Config', hint: 'Env groups, public domains, integrations, change runtime' },
+  { id: 'config', label: 'Config', hint: 'Env groups, public domains, integrations' },
   { id: 'files', label: 'Files', hint: 'File manager and virus scan' },
   { id: 'database', label: 'Database', hint: "This site's databases and phpMyAdmin" },
   { id: 'delete', label: 'Delete', hint: 'Delete / restore the website' }

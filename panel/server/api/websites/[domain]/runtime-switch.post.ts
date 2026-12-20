@@ -1,5 +1,5 @@
 import { readBody, setResponseStatus } from 'h3'
-import { requireSitePerm } from '../../../utils/auth-guard'
+import { requireAuth } from '../../../utils/auth-guard'
 import { assertSiteActive, getSite, normalizeSiteDomain } from '../../../utils/sites'
 import { requestRuntimeSwitch } from '../../../utils/runtime/deploy'
 
@@ -10,7 +10,7 @@ import { requestRuntimeSwitch } from '../../../utils/runtime/deploy'
  * /log?op=deploy (same console as Deploy).
  */
 export default defineEventHandler(async (event) => {
-  requireSitePerm(event, 'config')
+  requireAuth(event) // changing the runtime: owner / admin only
   const domain = normalizeSiteDomain(decodeURIComponent(getRouterParam(event, 'domain') || ''))
   const body = await readBody<{ runtime?: string; tag?: string; confirm?: string }>(event).catch(() => ({}))
 

@@ -104,7 +104,7 @@
             <span class="tile-title">Fix permissions</span>
             <span class="tile-desc">Repair owner/mode after FTP or manual upload</span>
           </button>
-          <button v-if="can(domainParam, 'config')" type="button" class="tile" :disabled="busy" @click="openSwitch">
+          <button v-if="isAdmin" type="button" class="tile" :disabled="busy" @click="openSwitch">
             <AppIcon name="cpu" :size="22" />
             <span class="tile-title">Change runtime</span>
             <span class="tile-desc">{{ site.githubUrl ? 'Remove this runtime, deploy fresh from GitHub' : 'Needs a GitHub repository' }}</span>
