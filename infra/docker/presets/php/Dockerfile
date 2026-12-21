@@ -3,8 +3,8 @@
 FROM php:8.3-fpm-alpine
 
 RUN apk add --no-cache \
-    libzip-dev icu-dev oniguruma-dev freetype-dev libjpeg-turbo-dev libpng-dev git \
-  && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    libzip-dev icu-dev oniguruma-dev freetype-dev libjpeg-turbo-dev libpng-dev libwebp-dev libavif-dev git \
+  && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp --with-avif \
   && docker-php-ext-install -j$(nproc) pdo_mysql mysqli zip intl opcache gd bcmath \
   && rm -rf /var/cache/apk/*
 
