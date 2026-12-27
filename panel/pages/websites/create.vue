@@ -15,8 +15,8 @@
     <div v-if="keyStep" class="card form key-step">
       <h2>Add the deploy key on GitHub</h2>
       <p class="hint">
-        <strong>{{ keyStep.domain }}</strong> was created. The repository is private (or GitHub did not answer), so
-        dpanel needs read access with this site's deploy key.
+        <strong>{{ keyStep.domain }}</strong> was created, but GitHub did not give dpanel access to the repository.
+        Add this site's deploy key, then deploy.
       </p>
       <p v-if="keyStep.error" class="alert alert-error">{{ keyStep.error }}</p>
       <DeployKeyBox
@@ -64,11 +64,20 @@
         </div>
         <p class="hint repo-hint">
           <strong>Public repository:</strong> deploys right after Create.
-          <strong>Private repository:</strong> dpanel makes a read-only deploy key for this site — add it on GitHub,
-          then click Deploy. No GitHub token is needed.
+          <strong>Private repository:</strong> get the read-only deploy key and add it on GitHub first.
           <NuxtLink to="/help/deploy#deploy-key">Help</NuxtLink>
         </p>
         <div class="detect-row">
+          <button
+            v-if="!draftKey"
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="loadingKey || !githubUrl.trim()"
+            @click="loadDeployKey"
+          >
+            <AppIcon name="key" :size="14" />
+            {{ loadingKey ? 'Creating key…' : 'Get deploy key' }}
+          </button>
           <button
             type="button"
             class="btn btn-ghost btn-sm"
@@ -78,8 +87,19 @@
             <AppIcon name="scan" :size="14" />
             {{ detecting ? 'Checking repository…' : 'Detect runtime' }}
           </button>
-          <span v-if="detectText" class="hint detect-text">{{ detectText }}</span>
+          <span v-if="detectText" class="hint detect-text" role="status">{{ detectText }}</span>
         </div>
+        <p v-if="accessWarning" class="alert alert-warn" role="alert">{{ accessWarning }}</p>
+        <p v-if="keyError" class="alert alert-error">{{ keyError }}</p>
+        <DeployKeyBox
+          v-if="draftKey"
+          class="draft-key"
+          :public-key="draftKey.deployKey.publicKey"
+          :fingerprint="draftKey.deployKey.fingerprint"
+          :add-url="draftKey.addUrl"
+        >
+          <template #last-step>Click Detect runtime, or choose the runtime and click Create &amp; deploy.</template>
+        </DeployKeyBox>
       </template>
 
       <div class="field">
@@ -117,6 +137,7 @@
 
 <script setup lang="ts">
 type DetectAnswer = {
+  access: 'public' | 'key' | 'denied'
   runtime: string | null
   port: number | null
   reason: 'manifest' | 'dockerfile' | 'nuxt' | 'next' | 'php' | 'static' | 'none'
@@ -149,10 +170,16 @@ const branch = ref('')
 const keyStep = ref<{ domain: string; deployKey: DeployKeyView | null; addUrl: string | null; error: string | null } | null>(
   null
 )
+/** Key shown before the site exists; the server gives the same key to the site on Create. */
+const draftKey = ref<{ deployKey: DeployKeyView; addUrl: string | null } | null>(null)
+const loadingKey = ref(false)
+const keyError = ref('')
 const deploying = ref(false)
 const submitting = ref(false)
 const detecting = ref(false)
 const detectText = ref('')
+/** Detect could not read the repository: private without a deploy key, or the key was refused. */
+const accessWarning = ref('')
 const message = ref('')
 const ok = ref(false)
 const failedHint = ref('')
@@ -170,22 +197,61 @@ watch(useGithub, (v) => {
   if (!v) detectText.value = ''
 })
 
+// The key and the suggestion belong to one repository.
+watch(githubUrl, () => {
+  draftKey.value = null
+  keyError.value = ''
+  detectText.value = ''
+  accessWarning.value = ''
+})
+
 function errorText(e: unknown, fallback: string): string {
   const err = e as { data?: { statusMessage?: string; message?: string }; statusMessage?: string; message?: string }
   return err.data?.statusMessage || err.data?.message || err.statusMessage || err.message || fallback
 }
 
+async function loadDeployKey() {
+  const url = githubUrl.value.trim()
+  loadingKey.value = true
+  keyError.value = ''
+  try {
+    const res = await $fetch<{ deployKey: DeployKeyView; addUrl: string | null }>('/api/websites/deploy-key-draft', {
+      method: 'POST',
+      body: { githubUrl: url }
+    })
+    if (githubUrl.value.trim() === url) draftKey.value = { deployKey: res.deployKey, addUrl: res.addUrl }
+  } catch (e: unknown) {
+    if (githubUrl.value.trim() === url) keyError.value = errorText(e, 'Could not create the deploy key')
+  } finally {
+    loadingKey.value = false
+  }
+}
+
 async function detect() {
+  const url = githubUrl.value.trim()
   detecting.value = true
   detectText.value = ''
+  accessWarning.value = ''
   try {
     const res = await $fetch<DetectAnswer>('/api/websites/detect', {
       method: 'POST',
       body: {
-        githubUrl: githubUrl.value.trim(),
+        githubUrl: url,
         branch: branch.value.trim() || undefined
       }
     })
+    if (githubUrl.value.trim() !== url) return
+    if (res.access === 'denied') {
+      if (draftKey.value) {
+        accessWarning.value =
+          'This repository is private and the deploy key is not on GitHub yet. Add the key below to the repository (and check the URL), then detect again.'
+      } else {
+        accessWarning.value =
+          'This repository is private (or the URL is wrong) and has no deploy key. Add the key below on GitHub, then detect again.'
+        await loadDeployKey()
+      }
+      return
+    }
     const info = getRuntimeInfo(res.runtime)
     if (info?.available) runtime.value = info.id
     const port = res.port ? ` · port ${res.port}` : ''
@@ -193,7 +259,7 @@ async function detect() {
       ? `Suggested: ${info.label} — ${REASON_TEXT[res.reason]}${port}`
       : REASON_TEXT[res.reason]
   } catch (e: unknown) {
-    detectText.value = errorText(e, 'Could not read the repository')
+    if (githubUrl.value.trim() === url) detectText.value = errorText(e, 'Could not read the repository')
   } finally {
     detecting.value = false
   }
@@ -337,7 +403,8 @@ function onStreamDone(payload: { ok: boolean; message: string }) {
   margin-bottom: 1rem;
 }
 .detect-text { margin: 0; }
-.repo-hint { margin: -0.25rem 0 0.75rem; }
+.draft-key { margin-bottom: 1rem; }
+.hint.repo-hint { margin: 0 0 1rem; }
 .key-step { display: flex; flex-direction: column; gap: 0.75rem; }
 .key-step h2 { margin: 0; }
 .key-step .hint { margin: 0; }

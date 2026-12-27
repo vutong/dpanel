@@ -46,7 +46,7 @@ const contentVi: HelpContent = {
       setup: [
         {
           title: 'Tạo site',
-          text: 'Create website → Runtime Node → dán URL GitHub. Repo private: thêm deploy key dpanel hiển thị vào GitHub (chỉ đọc), rồi Deploy.'
+          text: 'Create website → Runtime Node → dán URL GitHub. Repo private: bấm Get deploy key, thêm key vào GitHub (chỉ đọc), rồi Create & deploy.'
         },
         {
           title: 'Thêm biến',
@@ -468,7 +468,7 @@ const contentVi: HelpContent = {
         title: 'Repo private (deploy key)',
         list: [
           'dpanel không bao giờ hỏi GitHub token. Repo public được tải qua HTTPS, không cần gì thêm.',
-          'Với repo private, dpanel tạo cho mỗi site một SSH key chỉ đọc. Trang Create website hiện key ngay sau khi tạo; về sau: trang site → Integrations → Deploy key.',
+          'Với repo private, dpanel tạo cho mỗi site một SSH key chỉ đọc. Ở trang Create website, dán URL repo rồi bấm Get deploy key; thêm key vào GitHub xong thì Detect runtime đọc được repo. Về sau: trang site → Integrations → Deploy key.',
           'GitHub repo → Settings → Deploy keys → Add deploy key → dán key, để tắt "Allow write access" → Deploy.',
           'Mỗi site một key. GitHub không cho dùng cùng một deploy key cho hai repo.',
           'Regenerate key thay key cũ: thêm key mới vào GitHub và xóa key cũ ở đó.',

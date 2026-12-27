@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GitHub helpers for site-git-sync.sh (source it — do not execute).
+# GitHub helpers for site-git-sync.sh and repo-probe.sh (source it — do not execute).
 # No GitHub token is used anywhere: public repositories are read over HTTPS without credentials,
 # private ones over SSH with the site's read-only deploy key (docs/runtimes/deploy.md §1).
 
@@ -65,4 +65,12 @@ github_git_in() {
   local app_dir="$1"
   shift
   git -c "safe.directory=${app_dir}" -c credential.helper= "$@"
+}
+
+# GIT_SSH_COMMAND value: only this deploy key, only GitHub's pinned host key.
+#   github_ssh_command <key_file> <known_hosts>
+github_ssh_command() {
+  printf '%s' "ssh -F /dev/null -i '$1' -o IdentitiesOnly=yes -o BatchMode=yes" \
+    " -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$2' -o GlobalKnownHostsFile=/dev/null" \
+    " -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 }

@@ -96,9 +96,8 @@ else
     exit 1
   fi
   [[ -f "${KNOWN_HOSTS}" ]] || { github_log "ERROR: ${KNOWN_HOSTS} missing — run: sudo dpanel update"; exit 1; }
-  export GIT_SSH_COMMAND="ssh -F /dev/null -i '${KEY_FILE}' -o IdentitiesOnly=yes -o BatchMode=yes \
--o StrictHostKeyChecking=yes -o UserKnownHostsFile='${KNOWN_HOSTS}' -o GlobalKnownHostsFile=/dev/null \
--o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+  GIT_SSH_COMMAND="$(github_ssh_command "${KEY_FILE}" "${KNOWN_HOSTS}")"
+  export GIT_SSH_COMMAND
 
   if HEAD_INFO="$(probe_remote "${SSH_REMOTE}")"; then
     REMOTE="${SSH_REMOTE}"

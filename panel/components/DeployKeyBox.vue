@@ -10,7 +10,7 @@
         <template v-else>the repository → Settings → Deploy keys → Add deploy key</template>,
         paste it and leave <strong>Allow write access</strong> off.
       </li>
-      <li>Click Deploy. Public repositories do not need the key.</li>
+      <li><slot name="last-step">Click Deploy. Public repositories do not need the key.</slot></li>
     </ol>
     <pre class="dk-key">{{ publicKey }}</pre>
     <div class="dk-meta">

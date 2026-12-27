@@ -4,16 +4,20 @@ import { isDomainAvailable } from '../../utils/domain-occupancy'
 import { normalizeBranch, normalizeGithubUrl, normalizeSiteDomain } from '../../utils/sites'
 import { parseScriptJson, runScript, scriptErrorMessage } from '../../utils/stack'
 import { requestDeploy } from '../../utils/runtime/deploy'
-import { createDeployKey, deployKeyAddUrl, githubRepoVisibility, publicDeployKeyView } from '../../utils/runtime/deploy-key'
+import { deployKeyAddUrl, publicDeployKeyView } from '../../utils/runtime/deploy-key'
+import { takeDeployKeyForSite } from '../../utils/runtime/deploy-key-drafts'
+import { probeRepo } from '../../utils/runtime/repo-probe'
+import type { DeployKeyRecord } from '../../utils/runtime/types'
 import { getRuntimeInfo } from '../../../utils/runtimes'
 import { forgetSiteInUsers } from '../../utils/users'
 
 /**
  * Create a website (any available runtime). Body { domain, runtime, githubUrl?, branch?, deploy? }.
  * site-create.sh registers the site, writes an empty runtime state and a "not deployed yet" vhost.
- * With a repository dpanel makes the site's read-only SSH deploy key. A public repository (or PHP
- * without a repository) deploys right away (op "deploy"). A private repository answers
- * needsDeployKey + the public key: the admin adds it on GitHub, then clicks Deploy.
+ * With a repository the site gets its read-only SSH deploy key: the one already shown on the Create
+ * form (deploy-key-draft), or a new one. A public repository, a private one that accepts the key, and
+ * PHP without a repository deploy right away (op "deploy"). Otherwise the answer is needsDeployKey +
+ * the public key: the admin adds it on GitHub, then clicks Deploy.
  */
 export default defineEventHandler(async (event) => {
   requireAuth(event)
@@ -52,12 +56,17 @@ export default defineEventHandler(async (event) => {
   let deployKeyError: string | null = null
   let needsDeployKey = false
   if (githubUrl) {
+    let record: DeployKeyRecord | null = null
     try {
-      deployKey = publicDeployKeyView(await createDeployKey(domain))
+      record = await takeDeployKeyForSite(domain, githubUrl)
+      deployKey = publicDeployKeyView(record)
     } catch (e: unknown) {
       deployKeyError = e instanceof Error && e.message ? e.message : 'Could not create the deploy key'
     }
-    needsDeployKey = (await githubRepoVisibility(githubUrl)) !== 'public'
+    const access = await probeRepo('access', githubUrl, branch, record)
+      .then((p) => p.access)
+      .catch(() => 'failed')
+    needsDeployKey = access !== 'public' && access !== 'key'
   }
   const keyInfo = { deployKey, deployKeyError, needsDeployKey, deployKeyAddUrl: deployKeyAddUrl(githubUrl) }
 

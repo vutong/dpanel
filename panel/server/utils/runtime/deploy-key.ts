@@ -8,15 +8,16 @@ import { getSite } from '../sites'
 import { readRuntimeSettings, writeRuntimeSettings } from './state'
 import { encryptString, secretsKeyFromEnv } from './secrets'
 import type { DeployKeyRecord } from './types'
-import { githubDeployKeyAddUrl, githubOwnerRepo } from '../../../utils/githubRepo'
+import { githubDeployKeyAddUrl } from '../../../utils/githubRepo'
 
 const execFileAsync = promisify(execFile)
 
 /**
  * Per-site read-only SSH deploy key (deploy.md §1). dpanel makes the key pair; the admin adds the
  * public key to GitHub → repository → Settings → Deploy keys. The private key is stored encrypted in
- * settings.json and only decrypted by site-git-sync.sh (site-secrets.mjs deploy-key) into a 0600
- * temp file for one git run. No GitHub token is ever asked for or stored.
+ * settings.json and only decrypted into a 0600 temp file for one git run: site-git-sync.sh
+ * (site-secrets.mjs deploy-key), or repo-probe.ts on Create website, where the key exists before the
+ * site (deploy-key-drafts.ts). No GitHub token is ever asked for or stored.
  */
 
 export const PUBLIC_KEY_RE = /^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( .*)?$/
@@ -31,17 +32,17 @@ export function sshFingerprint(publicKey: string): string {
 /** Page where the admin pastes the public key (GitHub → repo → Settings → Deploy keys → Add). */
 export const deployKeyAddUrl = githubDeployKeyAddUrl
 
-const TMP_PREFIX = 'dpanel-key-'
+export const KEY_TMP_PREFIX = 'dpanel-key-'
 const STALE_TMP_MS = 10 * 60 * 1000
 
-/** Temp dirs left by a panel that was killed while ssh-keygen ran (normal runs delete their own). */
+/** Temp dirs left by a panel that was killed while a key was in use (normal runs delete their own). */
 async function removeStaleKeyDirs(): Promise<void> {
   const base = tmpdir()
   const names = await readdir(base).catch(() => [] as string[])
   const now = Date.now()
   await Promise.all(
     names
-      .filter((n) => n.startsWith(TMP_PREFIX))
+      .filter((n) => n.startsWith(KEY_TMP_PREFIX))
       .map(async (n) => {
         const full = join(base, n)
         const st = await stat(full).catch(() => null)
@@ -50,13 +51,13 @@ async function removeStaleKeyDirs(): Promise<void> {
   )
 }
 
-async function generateKeyPair(domain: string): Promise<{ publicKey: string; privateKey: string }> {
+async function generateKeyPair(label: string): Promise<{ publicKey: string; privateKey: string }> {
   await removeStaleKeyDirs()
-  const dir = await mkdtemp(join(tmpdir(), TMP_PREFIX))
+  const dir = await mkdtemp(join(tmpdir(), KEY_TMP_PREFIX))
   try {
     const file = join(dir, 'id')
     try {
-      await execFileAsync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', `dpanel ${domain}`, '-f', file], {
+      await execFileAsync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', `dpanel ${label}`, '-f', file], {
         timeout: 20_000
       })
     } catch {
@@ -75,21 +76,30 @@ async function generateKeyPair(domain: string): Promise<{ publicKey: string; pri
   }
 }
 
-/** Make (or replace) the site's deploy key. The old key stops working once removed from GitHub. */
-export async function createDeployKey(domain: string): Promise<DeployKeyRecord> {
+/** New key pair, private half encrypted. `label` is the key comment (domain or owner/repo). */
+export async function newDeployKeyRecord(label: string): Promise<DeployKeyRecord> {
   const key = secretsKeyFromEnv()
-  const pair = await generateKeyPair(domain)
-  // Never write a key for a site that was deleted meanwhile (would be an orphan secret).
-  await getSite(domain)
-  const record: DeployKeyRecord = {
+  const pair = await generateKeyPair(label)
+  return {
     publicKey: pair.publicKey,
     privateKey: encryptString(pair.privateKey, key),
     fingerprint: sshFingerprint(pair.publicKey),
     createdAt: new Date().toISOString()
   }
+}
+
+export async function saveDeployKey(domain: string, record: DeployKeyRecord): Promise<void> {
+  // Never write a key for a site that was deleted meanwhile (would be an orphan secret).
+  await getSite(domain)
   const settings = await readRuntimeSettings(domain)
   settings.deployKey = record
   await writeRuntimeSettings(domain, settings)
+}
+
+/** Make (or replace) the site's deploy key. The old key stops working once removed from GitHub. */
+export async function createDeployKey(domain: string): Promise<DeployKeyRecord> {
+  const record = await newDeployKeyRecord(domain)
+  await saveDeployKey(domain, record)
   return record
 }
 
@@ -102,26 +112,4 @@ export async function ensureDeployKey(domain: string): Promise<{ record: DeployK
 
 export function publicDeployKeyView(record: DeployKeyRecord): { publicKey: string; fingerprint: string; createdAt: string } {
   return { publicKey: record.publicKey, fingerprint: record.fingerprint, createdAt: record.createdAt }
-}
-
-export type RepoVisibility = 'public' | 'private-or-missing' | 'unknown'
-
-/**
- * Anonymous GitHub API check (no token): 200 = public repo, 404 = private or missing.
- * Rate limits / network errors give 'unknown' (callers then treat the repo as needing the key).
- */
-export async function githubRepoVisibility(githubUrl: string): Promise<RepoVisibility> {
-  const or = githubOwnerRepo(githubUrl)
-  if (!or) return 'unknown'
-  try {
-    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(or.owner)}/${encodeURIComponent(or.repo)}`, {
-      headers: { 'User-Agent': 'dpanel', Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-      signal: AbortSignal.timeout(10_000)
-    })
-    if (res.status === 200) return 'public'
-    if (res.status === 404) return 'private-or-missing'
-    return 'unknown'
-  } catch {
-    return 'unknown'
-  }
 }

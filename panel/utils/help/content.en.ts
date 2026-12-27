@@ -196,7 +196,7 @@ const contentEn: HelpContent = {
       setup: [
         {
           title: 'Create the site',
-          text: 'Create website → Runtime Node → paste the GitHub URL. Private repo: add the deploy key dpanel shows on GitHub (read-only), then Deploy.'
+          text: 'Create website → Runtime Node → paste the GitHub URL. Private repo: click Get deploy key and add it on GitHub (read-only), then Create & deploy.'
         },
         {
           title: 'Add variables',
@@ -618,7 +618,7 @@ const contentEn: HelpContent = {
         title: 'Private repository (deploy key)',
         list: [
           'dpanel never asks for a GitHub token. Public repositories are fetched over HTTPS without one.',
-          'For a private repository dpanel makes a read-only SSH key for each site. Create website shows it right after Create; later: site page → Integrations → Deploy key.',
+          'For a private repository dpanel makes a read-only SSH key for each site. On Create website, paste the repository URL and click Get deploy key; Detect runtime works once the key is on GitHub. Later: site page → Integrations → Deploy key.',
           'GitHub repo → Settings → Deploy keys → Add deploy key → paste the key, leave "Allow write access" off → Deploy.',
           'One key per site. GitHub does not allow the same deploy key on two repositories.',
           'Regenerate key replaces it: add the new key on GitHub and delete the old one there.',

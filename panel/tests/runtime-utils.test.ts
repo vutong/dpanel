@@ -40,6 +40,42 @@ import { permissionSatisfies, sanitizeKeys } from '../server/utils/api-keys'
 import { manifestHelpAnchor } from '../utils/manifestHelpAnchor'
 import { githubDeployKeyAddUrl, githubOwnerRepo } from '../utils/githubRepo'
 import { PUBLIC_KEY_RE, sshFingerprint } from '../server/utils/runtime/deploy-key'
+import { liveDrafts } from '../server/utils/runtime/deploy-key-drafts'
+import { parseLsTree, probeToDetectInput } from '../server/utils/runtime/repo-probe'
+
+describe('repo probe', () => {
+  const b64 = (s: string) => Buffer.from(s).toString('base64')
+  const sha = 'a'.repeat(40)
+
+  it('reads git ls-tree output', () => {
+    expect(parseLsTree(`100644 blob ${sha}\tpackage.json\n040000 tree ${sha}\tpublic\n`)).toEqual(['package.json', 'dir:public'])
+    expect(parseLsTree('')).toEqual([])
+  })
+
+  it('detects the runtime from a probe answer', () => {
+    const nuxt = probeToDetectInput({
+      access: 'key',
+      tree: b64(`100644 blob ${sha}\tpackage.json\n`),
+      public: '',
+      files: { 'package.json': b64('{"dependencies":{"nuxt":"^3"}}') }
+    })
+    expect(detectRuntime(nuxt.input)).toMatchObject({ runtime: 'node', reason: 'nuxt' })
+    const php = probeToDetectInput({
+      access: 'public',
+      tree: b64(`040000 tree ${sha}\tpublic\n`),
+      public: b64(`100644 blob ${sha}\tpublic/index.php\n`),
+      files: {}
+    })
+    expect(detectRuntime(php.input)).toMatchObject({ runtime: 'php' })
+  })
+
+  it('drops deploy key drafts after 7 days', () => {
+    const now = Date.parse('2026-01-10T00:00:00Z')
+    const draft = (createdAt: string) => ({ publicKey: 'p', privateKey: 'k', fingerprint: 'f', createdAt })
+    const live = liveDrafts({ 'a/new': draft('2026-01-09T00:00:00Z'), 'a/old': draft('2026-01-01T00:00:00Z') }, now)
+    expect(Object.keys(live)).toEqual(['a/new'])
+  })
+})
 
 describe('names', () => {
   it('builds names from the slug', () => {
