@@ -163,8 +163,9 @@
             spellcheck="false"
           />
           <p class="hint">
-            <b>Cloudflare API Token:</b> API Tokens → Create Token → Start from scratch → Start with an Account
-            policy → choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+            <b>Cloudflare API Token:</b> Account Level → Settings → API credentials → API tokens → Create Token →
+            Start from scratch → Start with an Account policy → choose the account → search "tunnel" → Cloudflare Tunnel →
+            Edit.
           </p>
         </div>
         <p v-if="createError" class="alert alert-error">{{ createError }}</p>
@@ -193,8 +194,9 @@
             spellcheck="false"
           />
           <p class="hint">
-            <b>Cloudflare API Token:</b> API Tokens → Create Token → Start from scratch → Start with an Account
-            policy → choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+            <b>Cloudflare API Token:</b> Account Level → Settings → API credentials → API tokens → Create Token →
+            Start from scratch → Start with an Account policy → choose the account → search "tunnel" → Cloudflare Tunnel →
+            Edit.
           </p>
         </div>
         <p v-if="ruleError" class="alert alert-error">{{ ruleError }}</p>
