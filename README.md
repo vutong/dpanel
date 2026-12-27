@@ -90,7 +90,7 @@ dpanel update-check     # installed vs latest on GitHub
 sudo dpanel update      # pull, rebuild, nginx-reload, health --fix (one command)
 ```
 
-If a snapshot of the previous version exists, **Dashboard → Rollback** (or `sudo dpanel update-rollback`) restores it. Sites, API keys and env groups stay as they are now.
+If a snapshot of the previous version exists, **Dashboard → Rollback** (or `sudo dpanel rollback`) restores it. Sites, API keys and env groups stay as they are now.
 
 Keeps `.env`, `data/`, `apps/` (sites), `logs/`, `compose.d/`. Log: `/var/log/dpanel-update.log`.
 
@@ -100,7 +100,24 @@ Keeps `.env`, `data/`, `apps/` (sites), `logs/`, `compose.d/`. Log: `/var/log/dp
 | `dpanel update --check` | Version check only |
 | `dpanel update --no-build` | Sync files + restart containers, skip Nuxt rebuild |
 | `dpanel update-panel` | Rebuild panel UI only (local `panel/` already changed) |
+| `sudo dpanel snapshots` | List update snapshots (id, date, version, size) |
+| `sudo dpanel rollback [id]` | Restore a snapshot; without id, the newest one |
 | `dpanel version` | Installed version JSON |
+
+**Panel does not open after an update?** Restore over SSH:
+
+```bash
+sudo dpanel snapshots
+sudo dpanel rollback <id>
+```
+
+If the `dpanel` command itself is broken, run the script saved inside the snapshot:
+
+```bash
+sudo ls /opt/stack/data/update-backups
+S=/opt/stack/data/update-backups/<id>
+sudo DPANEL_ROLLBACK_KEEP_SITES=1 bash $S/rollback.sh $S
+```
 
 First run on an old install (before `update.sh` existed): `dpanel update` downloads the script automatically.
 

@@ -38,7 +38,8 @@ Update
                              One command: sync, rebuild, health --fix, nginx-reload (sudo)
   update-check               Compare installed vs latest version (sudo)
   update-panel               Rebuild panel UI only — no git pull (sudo)
-  update-rollback [id]       Restore the stack saved before the last update (sudo)
+  snapshots                  List update snapshots: id, date, version, size (sudo)
+  rollback [id]              Restore a snapshot; no id = the newest one (sudo)
                              (automatic when an update fails)
   deploy                     docker compose build && up -d
 
@@ -67,6 +68,8 @@ Examples
   dpanel update-check
   sudo dpanel update
   dpanel setpass 'NewSecurePass'
+  sudo dpanel snapshots
+  sudo dpanel rollback 20261220-031500
   dpanel logs nginx 200
 
 Logs: /var/log/dpanel-install.log  /var/log/dpanel-update.log
@@ -112,8 +115,30 @@ case "${CMD}" in
     ensure_update_script
     exec bash "${STACK_ROOT}/infra/scripts/update.sh" "${@:2}"
     ;;
-  update-rollback)
-    require_root update-rollback
+  snapshots|update-snapshots)
+    require_root snapshots
+    # Plain shell only: must work when the panel or Docker is down.
+    backups="${STACK_ROOT}/data/update-backups"
+    found=0
+    for d in $(find "${backups}" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*-[0-9]*' 2>/dev/null | sort -r); do
+      [[ -f "${d}/.complete" ]] || continue
+      id="$(basename "${d}")"
+      [[ "${found}" -eq 1 ]] || printf '%-17s %-21s %-12s %s\n' ID 'DATE (UTC)' VERSION SIZE
+      found=1
+      ver="$(sed -n 's/^SNAP_VERSION=//p' "${d}/meta.env" 2>/dev/null | head -1)" || true
+      size="$(du -sh "${d}" 2>/dev/null | cut -f1)" || true
+      printf '%-17s %-21s %-12s %s\n' "${id}" \
+        "${id:0:4}-${id:4:2}-${id:6:2} ${id:9:2}:${id:11:2}:${id:13:2}" "${ver:-unknown}" "${size:-?}"
+    done
+    if [[ "${found}" -eq 0 ]]; then
+      echo "No update snapshots in ${backups}"
+      exit 0
+    fi
+    echo
+    echo "Restore one: sudo dpanel rollback <id>"
+    ;;
+  rollback)
+    require_root rollback
     backups="${STACK_ROOT}/data/update-backups"
     if [[ -n "${2:-}" ]]; then
       [[ "${2}" =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "[dpanel] Snapshot id looks like 20261220-031500" >&2; exit 1; }
@@ -126,15 +151,15 @@ case "${CMD}" in
     fi
     if [[ -z "${snap}" || ! -f "${snap}/.complete" ]]; then
       echo "[dpanel] No update snapshot found in ${backups}" >&2
-      ls -1 "${backups}" 2>/dev/null >&2 || true
+      echo "[dpanel] List them: sudo dpanel snapshots" >&2
       exit 1
     fi
     echo "[dpanel] Restoring the stack from snapshot $(basename "${snap}")…" >&2
     # Keeps sites / keys / secrets created after the snapshot. The installed script is used when
     # present: the copy in an older snapshot may not know DPANEL_ROLLBACK_KEEP_SITES.
     export DPANEL_ROLLBACK_KEEP_SITES=1
-    if [[ -f "${STACK_ROOT}/infra/scripts/update-rollback.sh" ]]; then
-      exec bash "${STACK_ROOT}/infra/scripts/update-rollback.sh" "${snap}"
+    if [[ -f "${STACK_ROOT}/infra/scripts/rollback.sh" ]]; then
+      exec bash "${STACK_ROOT}/infra/scripts/rollback.sh" "${snap}"
     fi
     exec bash "${snap}/rollback.sh" "${snap}"
     ;;

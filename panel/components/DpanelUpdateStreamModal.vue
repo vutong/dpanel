@@ -75,7 +75,7 @@ const props = defineProps<{
 }>()
 
 const isRollback = computed(() => props.op === 'rollback')
-const command = computed(() => (isRollback.value ? 'sudo dpanel update-rollback' : 'sudo dpanel update'))
+const command = computed(() => (isRollback.value ? 'sudo dpanel rollback' : 'sudo dpanel update'))
 
 const emit = defineEmits<{
   close: []

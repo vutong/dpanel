@@ -6,6 +6,10 @@
         Snapshots are taken before each update. Rollback restores the panel and its services; websites, databases,
         users and API keys stay as they are now.
       </p>
+      <p class="snap-sub">
+        If the panel does not open, use SSH: <code>sudo dpanel snapshots</code>, then
+        <code>sudo dpanel rollback &lt;id&gt;</code>.
+      </p>
 
       <p v-if="error" class="alert alert-error">{{ error }}</p>
 
@@ -28,17 +32,27 @@
             </tr>
             <template v-else>
               <tr v-for="s in snapshots" :key="s.id">
-                <td :title="s.id">{{ formatDate(s.createdAt) }}</td>
+                <td>
+                  {{ formatDate(s.createdAt) }}
+                  <div class="snap-id">{{ s.id }}</div>
+                </td>
                 <td>{{ s.version }}</td>
                 <td>{{ s.sizeBytes == null ? '—' : formatBytes(s.sizeBytes) }}</td>
                 <td>
                   <div class="snap-actions">
-                    <button type="button" class="btn btn-primary btn-sm" :disabled="!!busyId" @click="rollback(s)">
-                      {{ busyId === s.id && action === 'rollback' ? 'Starting…' : 'Rollback' }}
-                    </button>
-                    <button type="button" class="btn btn-danger btn-sm" :disabled="!!busyId" @click="remove(s)">
-                      {{ busyId === s.id && action === 'delete' ? 'Deleting…' : 'Delete' }}
-                    </button>
+                    <IconButton
+                      icon="rotate-ccw"
+                      :title="busyId === s.id && action === 'rollback' ? 'Starting…' : 'Rollback'"
+                      :disabled="!!busyId"
+                      @click="rollback(s)"
+                    />
+                    <IconButton
+                      icon="trash"
+                      :title="busyId === s.id && action === 'delete' ? 'Deleting…' : 'Delete'"
+                      variant="danger"
+                      :disabled="!!busyId"
+                      @click="remove(s)"
+                    />
                   </div>
                 </td>
               </tr>
@@ -173,6 +187,11 @@ async function remove(s: Snapshot) {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+.snap-id {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 .snap-empty {
   color: var(--muted);

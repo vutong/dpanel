@@ -50,6 +50,6 @@ fi
 # update.sh: 3 = failed and the previous version was restored, 4 = rollback failed too.
 case "${rc}" in
   3) die "Update failed — the previous version was restored. See log for the cause" ;;
-  4) die "Update failed and the rollback did not finish — run over SSH: sudo dpanel update-rollback" ;;
+  4) die "Update failed and the rollback did not finish — run over SSH: sudo dpanel rollback" ;;
   *) die "dpanel update failed — see log" ;;
 esac

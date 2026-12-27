@@ -10,7 +10,7 @@
 #   2. sync   — downloaded script: snapshot for rollback, rsync into the stack, run phase 3
 #   3. apply  — stack's (new) update.sh: rebuild, docker up, health, nginx, panel check
 # From the snapshot on, any failure (or a panel that does not answer through nginx at the end)
-# restores the previous version with update-rollback.sh — see that file for what is saved.
+# restores the previous version with rollback.sh — see that file for what is saved.
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
@@ -49,7 +49,8 @@ Usage: dpanel update [--check] [--no-build] [--no-health-fix] [--no-nginx-reload
   --no-nginx-reload  Skip nginx-reload (not recommended)
   --no-rollback      Keep the half-updated state on failure (debugging)
 
-  Manual restore of the last snapshot: sudo dpanel update-rollback
+  List snapshots:   sudo dpanel snapshots
+  Manual restore:   sudo dpanel rollback [id]   (no id = newest)
 EOF
       exit 0
       ;;
@@ -86,7 +87,7 @@ on_update_exit() {
       log "Rolled back. The update did not apply; see ${INSTALL_LOG} for the cause."
       exit 3
     fi
-    log "ERROR: rollback did not finish — see ${INSTALL_LOG}; retry: sudo dpanel update-rollback"
+    log "ERROR: rollback did not finish — see ${INSTALL_LOG}; retry: sudo dpanel rollback"
     exit 4
   fi
   exit "${rc}"
@@ -140,7 +141,7 @@ take_snapshot() {
     docker tag "${img}" "dpanel-rollback/${svc}:${id}" >/dev/null 2>&1 || true
   done < <(docker ps -a -q --filter "label=com.docker.compose.project=${project}" 2>/dev/null)
 
-  cp -a "${src}/infra/scripts/update-rollback.sh" "${snap}/rollback.sh" || return 1
+  cp -a "${src}/infra/scripts/rollback.sh" "${snap}/rollback.sh" || return 1
   {
     printf 'SNAP_STACK_ROOT=%q\n' "${STACK_ROOT}"
     printf 'SNAP_PROJECT=%q\n' "${project}"
@@ -564,5 +565,5 @@ done < <(bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" check-catchall 2
 
 log "Update complete — version ${NEW_VER:-${REMOTE_VER:-?}}"
 log "Panel: http://${PANEL_DOMAIN}"
-[[ -n "${SNAPSHOT_DIR}" ]] && log "Previous version kept for: sudo dpanel update-rollback ($(basename "${SNAPSHOT_DIR}"))"
+[[ -n "${SNAPSHOT_DIR}" ]] && log "Previous version kept for: sudo dpanel rollback ($(basename "${SNAPSHOT_DIR}"))"
 exit 0

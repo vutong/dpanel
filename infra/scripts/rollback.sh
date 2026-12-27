@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Restore the stack to the state saved before `dpanel update` (snapshot from update.sh).
 #
-#   update-rollback.sh <snapshot-dir>       called by update.sh when an update fails
-#   sudo dpanel update-rollback [id]        by hand: latest (or given) snapshot
+#   rollback.sh <snapshot-dir>       called by update.sh when an update fails
+#   sudo dpanel rollback [id]        by hand: latest (or given) snapshot
 #
 # update.sh copies this file INTO the snapshot and runs that copy, so it works even when the
 # scripts in /opt/stack are half-updated. Best effort: every step runs, failures are reported.
@@ -17,7 +17,7 @@
 #   meta.env, rollback.sh, .complete
 #
 # DPANEL_ROLLBACK_KEEP_SITES=1 (rollback asked by a person: Dashboard button, dpanel
-# update-rollback): days may have passed since the snapshot, so everything that changes with
+# rollback): days may have passed since the snapshot, so everything that changes with
 # normal use stays as it is now — .env, CREDENTIALS.txt, compose.d/, site vhosts, api-keys.json,
 # site-env/. Otherwise sites, keys and secrets created after the update would be lost.
 # Without it (update.sh rolling back its own failure) those are restored too.
@@ -25,6 +25,8 @@
 # Site containers (compose projects dpsite-*), apps/<domain>, databases and site state are
 # never touched by the update, so they are not part of the snapshot.
 set -uo pipefail
+# A dropped SSH session must not stop the restore halfway.
+trap '' HUP
 
 SNAP="${1:-}"
 INSTALL_LOG="${INSTALL_LOG:-/var/log/dpanel-update.log}"
@@ -224,5 +226,5 @@ if [[ "${panel_ok}" -eq 1 ]]; then
   exit 0
 fi
 log "ERROR: panel is not healthy after rollback — check: sudo dpanel status; sudo dpanel logs dpanel"
-log "Snapshot kept at ${SNAP} — retry: sudo dpanel update-rollback ${SNAP_ID}"
+log "Snapshot kept at ${SNAP} — retry: sudo dpanel rollback ${SNAP_ID}"
 exit 1

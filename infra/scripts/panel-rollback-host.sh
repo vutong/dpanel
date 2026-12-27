@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs on the VPS host (root) — same work as: sudo dpanel update-rollback <snapshot-id>
+# Runs on the VPS host (root) — same work as: sudo dpanel rollback <snapshot-id>
 # The rollback replaces the files in infra/scripts: helpers are loaded before it starts.
 set -euo pipefail
 
@@ -19,7 +19,7 @@ finish() {
   echo "[dpanel] $(date '+%Y-%m-%d %H:%M:%S') $2" >> "${INSTALL_LOG}"
 }
 on_exit() {
-  [[ "${FINALIZED}" -eq 1 ]] || finish error "Rollback interrupted — run over SSH: sudo dpanel update-rollback ${SNAP_ID}"
+  [[ "${FINALIZED}" -eq 1 ]] || finish error "Rollback interrupted — run over SSH: sudo dpanel rollback ${SNAP_ID}"
 }
 trap on_exit EXIT
 
@@ -33,9 +33,9 @@ if pgrep -f 'infra/scripts/update\.sh' >/dev/null 2>&1; then
 fi
 
 system_update_status_write "running" "Restoring snapshot ${SNAP_ID}…" || true
-if DPANEL_ROLLBACK_KEEP_SITES=1 bash "${STACK_ROOT}/infra/scripts/update-rollback.sh" "${SNAP}"; then
+if DPANEL_ROLLBACK_KEEP_SITES=1 bash "${STACK_ROOT}/infra/scripts/rollback.sh" "${SNAP}"; then
   finish ok "Rollback complete — refresh the page to load the restored panel"
 else
-  finish error "Rollback did not finish — see log, or run over SSH: sudo dpanel update-rollback ${SNAP_ID}"
+  finish error "Rollback did not finish — see log, or run over SSH: sudo dpanel rollback ${SNAP_ID}"
   exit 1
 fi
