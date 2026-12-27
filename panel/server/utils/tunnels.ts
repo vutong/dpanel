@@ -7,7 +7,7 @@ import { extractTunnelToken, isTunnelId, parseCloudflareApiToken, parseTunnelTok
 /**
  * Cloudflare Tunnels (Settings → Tunnels). The token stays on the host only
  * (/etc/cloudflared/dpanel/<id>.env, root 0600); the panel registry keeps metadata.
- * The optional Cloudflare API token (catch-all rule) sits next to it as <id>.api, same rules.
+ * The Cloudflare API token that sets the catch-all rule is used once and never kept.
  * Each tunnel = systemd unit dpanel-tunnel-<tunnelId>.service (host-tunnel-host.sh).
  */
 export type TunnelRecord = {
@@ -26,8 +26,6 @@ export type TunnelHostUnit = {
   enabled: boolean
   /** Service of the catch-all rule cloudflared runs with; empty = unknown. */
   catchAll?: string
-  /** A Cloudflare API token is stored for this tunnel. */
-  apiToken?: boolean
 }
 
 export type TunnelHostStatus = {
@@ -98,22 +96,17 @@ async function withTmpSecret<T>(name: string, secret: string, fn: () => Promise<
   }
 }
 
-async function applyApiToken(id: string, apiToken: string): Promise<{ changed: boolean; previous: string }> {
+async function applyCatchAll(id: string, apiToken: string): Promise<{ changed: boolean; previous: string }> {
   return withTmpSecret(`${id}.api`, apiToken, () =>
-    hostTunnel<{ changed: boolean; previous: string }>(['set-api', id], 120_000)
+    hostTunnel<{ changed: boolean; previous: string }>(['set-catchall', id], 120_000)
   )
 }
 
-/** Point the catch-all rule to nginx and keep the API token for `dpanel update`. */
-export async function setTunnelApiToken(id: string, input: string) {
+/** Point the catch-all rule to nginx; the API token is used for this call only. */
+export async function setTunnelCatchAll(id: string, input: string) {
   if (!isTunnelId(id)) throw new Error('Invalid tunnel id')
   const apiToken = parseCloudflareApiToken(input)
-  return exclusive(() => applyApiToken(id, apiToken))
-}
-
-export async function removeTunnelApiToken(id: string): Promise<void> {
-  if (!isTunnelId(id)) throw new Error('Invalid tunnel id')
-  await exclusive(() => hostTunnel(['remove-api', id]))
+  return exclusive(() => applyCatchAll(id, apiToken))
 }
 
 export async function addTunnel(input: { email: string; token: string; apiToken?: string }) {
@@ -137,7 +130,7 @@ export async function addTunnel(input: { email: string; token: string; apiToken?
     let catchAllError = ''
     if (apiToken) {
       try {
-        await applyApiToken(tunnelId, apiToken)
+        await applyCatchAll(tunnelId, apiToken)
       } catch (e: unknown) {
         catchAllError = e instanceof Error ? e.message : 'Could not set the catch-all rule'
       }

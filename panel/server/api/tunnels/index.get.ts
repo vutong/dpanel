@@ -22,8 +22,7 @@ export default defineEventHandler(async (event) => {
       ...r,
       state: host ? units.get(r.id)?.state || 'missing' : 'unknown',
       enabled: units.get(r.id)?.enabled ?? false,
-      catchAll: units.get(r.id)?.catchAll || '',
-      apiToken: units.get(r.id)?.apiToken ?? false
+      catchAll: units.get(r.id)?.catchAll || ''
     }))
   }
 })

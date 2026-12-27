@@ -14,7 +14,7 @@
       the hostname must match a website domain in dpanel.
       You can connect several tunnels, even from different Cloudflare accounts.
       With a catch-all rule to the same address, a new website only needs a proxied CNAME record to
-      <code>&lt;tunnel-id&gt;.cfargotunnel.com</code>; add a Cloudflare API token and dpanel sets the rule for you.
+      <code>&lt;tunnel-id&gt;.cfargotunnel.com</code>; use Set Rule to set it.
     </p>
 
     <!-- cloudflared on the host -->
@@ -97,18 +97,20 @@
                 {{ row.catchAll }}
               </span>
               <span v-else class="meta">Unknown</span>
-              <div class="meta">{{ row.apiToken ? 'API token saved' : 'No API token' }}</div>
             </td>
             <td class="meta">{{ formatDate(row.createdAt) }}</td>
             <td class="col-actions">
               <div class="actions">
                 <IconButton icon="file" title="Logs" @click="openLogs(row)" />
-                <IconButton
-                  icon="key"
-                  title="Catch-all rule"
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm set-rule"
                   :disabled="busyId === row.id || row.state === 'missing'"
-                  @click="openApi(row)"
-                />
+                  @click="openRule(row)"
+                >
+                  <AppIcon name="link" :size="14" />
+                  Set Rule
+                </button>
                 <IconButton icon="refresh" title="Restart" :disabled="busyId === row.id" @click="restart(row)" />
                 <IconButton
                   icon="trash"
@@ -175,18 +177,16 @@
       </div>
     </div>
 
-    <!-- Catch-all / API token modal -->
-    <div v-if="apiFor" class="modal-backdrop" @click.self="closeApi">
-      <div class="modal card" role="dialog" aria-labelledby="tunnel-api-title">
-        <h2 id="tunnel-api-title">Catch-all rule</h2>
-        <p class="meta mono">{{ apiFor.id }}</p>
+    <!-- Set Rule modal -->
+    <div v-if="ruleFor" class="modal-backdrop" @click.self="closeRule">
+      <div class="modal card" role="dialog" aria-labelledby="tunnel-rule-title">
+        <h2 id="tunnel-rule-title">Set catch-all rule</h2>
+        <p class="meta mono">{{ ruleFor.id }}</p>
         <div class="field">
-          <label class="label" for="tunnel-api-edit">
-            {{ apiFor.apiToken ? 'New Cloudflare API token' : 'Cloudflare API token' }}
-          </label>
+          <label class="label" for="tunnel-rule-token">Cloudflare API token</label>
           <input
-            id="tunnel-api-edit"
-            v-model="apiToken"
+            id="tunnel-rule-token"
+            v-model="ruleToken"
             class="input"
             type="password"
             autocomplete="new-password"
@@ -194,14 +194,11 @@
           />
           <p class="hint">{{ API_HINT }}</p>
         </div>
-        <p v-if="apiError" class="alert alert-error">{{ apiError }}</p>
+        <p v-if="ruleError" class="alert alert-error">{{ ruleError }}</p>
         <div class="modal-actions">
-          <button v-if="apiFor.apiToken" type="button" class="btn btn-danger" :disabled="apiBusy" @click="removeApi">
-            Remove saved token
-          </button>
-          <button type="button" class="btn btn-ghost" :disabled="apiBusy" @click="closeApi">Cancel</button>
-          <button type="button" class="btn btn-primary" :disabled="apiBusy" @click="saveApi">
-            {{ apiBusy ? 'Saving…' : 'Save and set rule' }}
+          <button type="button" class="btn btn-ghost" :disabled="ruleBusy" @click="closeRule">Cancel</button>
+          <button type="button" class="btn btn-primary" :disabled="ruleBusy" @click="setRule">
+            {{ ruleBusy ? 'Setting…' : 'Set Rule' }}
           </button>
         </div>
       </div>
@@ -234,7 +231,6 @@ type TunnelRow = {
   state: string
   enabled: boolean
   catchAll: string
-  apiToken: boolean
 }
 
 type TunnelsResponse = {
@@ -247,9 +243,8 @@ type TunnelsResponse = {
 
 const CATCH_ALL = 'http://127.0.0.1:80'
 const API_HINT =
-  'Sets the catch-all rule to http://127.0.0.1:80 now, and again on every "dpanel update" if it was changed. ' +
-  'Permission: Account → Cloudflare Tunnel → Edit, only for the account of this tunnel. ' +
-  'Stored only on the server (root-only file), never shown again.'
+  'Used once to set the catch-all rule to http://127.0.0.1:80, not saved. ' +
+  'Permission: Account → Cloudflare Tunnel → Edit, only for the account of this tunnel.'
 
 const { data, pending, refresh } = useFetch<TunnelsResponse>('/api/tunnels')
 const tunnels = computed(() => data.value?.tunnels ?? [])
@@ -296,10 +291,10 @@ const creating = ref(false)
 const createError = ref('')
 const form = reactive({ email: '', token: '', apiToken: '' })
 
-const apiFor = ref<TunnelRow | null>(null)
-const apiToken = ref('')
-const apiError = ref('')
-const apiBusy = ref(false)
+const ruleFor = ref<TunnelRow | null>(null)
+const ruleToken = ref('')
+const ruleError = ref('')
+const ruleBusy = ref(false)
 
 const logsFor = ref<TunnelRow | null>(null)
 const logsText = ref('')
@@ -375,7 +370,7 @@ async function submitCreate() {
       pageError.value = `Tunnel added but not connected (${stateLabel(r.state)}). Check the token and the logs.`
     }
     if (r.catchAllError) {
-      pageError.value = `${pageError.value} Catch-all rule not set, API token not saved: ${r.catchAllError}`.trim()
+      pageError.value = `${pageError.value} Catch-all rule not set: ${r.catchAllError}`.trim()
     }
     await refresh()
   } catch (e: unknown) {
@@ -385,50 +380,38 @@ async function submitCreate() {
   }
 }
 
-function openApi(row: TunnelRow) {
-  apiFor.value = row
-  apiToken.value = ''
-  apiError.value = ''
+function openRule(row: TunnelRow) {
+  ruleFor.value = row
+  ruleToken.value = ''
+  ruleError.value = ''
 }
 
-function closeApi() {
-  if (apiBusy.value) return
-  apiFor.value = null
-  apiToken.value = ''
+function closeRule() {
+  if (ruleBusy.value) return
+  ruleFor.value = null
+  ruleToken.value = ''
 }
 
-async function sendApi(method: 'POST' | 'DELETE') {
-  const row = apiFor.value
+async function setRule() {
+  const row = ruleFor.value
   if (!row) return
-  apiBusy.value = true
-  apiError.value = ''
+  if (!ruleToken.value.trim()) {
+    ruleError.value = 'Enter the Cloudflare API token'
+    return
+  }
+  ruleBusy.value = true
+  ruleError.value = ''
   try {
-    await $fetch(`/api/tunnels/${row.id}/api-token`, {
-      method,
-      body: method === 'POST' ? { apiToken: apiToken.value } : undefined
-    })
-    apiFor.value = null
-    apiToken.value = ''
+    await $fetch(`/api/tunnels/${row.id}/catch-all`, { method: 'POST', body: { apiToken: ruleToken.value } })
+    ruleFor.value = null
+    ruleToken.value = ''
     pageError.value = ''
     await refresh()
   } catch (e: unknown) {
-    apiError.value = errMsg(e, 'Failed to save the API token')
+    ruleError.value = errMsg(e, 'Failed to set the catch-all rule')
   } finally {
-    apiBusy.value = false
+    ruleBusy.value = false
   }
-}
-
-async function saveApi() {
-  if (!apiToken.value.trim()) {
-    apiError.value = 'Enter the Cloudflare API token'
-    return
-  }
-  await sendApi('POST')
-}
-
-async function removeApi() {
-  if (!confirm('Remove the saved API token? The catch-all rule stays as it is, but "dpanel update" no longer fixes it.')) return
-  await sendApi('DELETE')
 }
 
 async function restart(row: TunnelRow) {
@@ -509,6 +492,12 @@ function openLogs(row: TunnelRow) {
 }
 .actions {
   display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.set-rule {
+  display: inline-flex;
+  align-items: center;
   gap: 0.35rem;
 }
 .meta {

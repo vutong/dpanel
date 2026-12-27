@@ -14,10 +14,9 @@
 #   host-tunnel-host.sh restart <uuid>
 #   host-tunnel-host.sh remove <uuid>
 #   host-tunnel-host.sh logs <uuid>
-#   host-tunnel-host.sh set-api <uuid>     Cloudflare API token from tunnel-tmp/<uuid>.api: point the
-#                                          catch-all to nginx, keep the token for later updates
-#   host-tunnel-host.sh remove-api <uuid>  forget the API token
-#   host-tunnel-host.sh fix-catchall       check the catch-all of every tunnel; plain text (update.sh)
+#   host-tunnel-host.sh set-catchall <uuid>  point the catch-all rule to nginx, with the Cloudflare API
+#                                            token from tunnel-tmp/<uuid>.api (used once, not kept)
+#   host-tunnel-host.sh check-catchall     warn about tunnels with another catch-all; plain text (update.sh)
 #   host-tunnel-host.sh repair-units       bring units written by older versions up to date (update.sh)
 set -euo pipefail
 
@@ -113,7 +112,7 @@ status_json() {
       state="$(unit_state "${id}")"
       enabled="$(systemctl is-enabled "$(unit_name "${id}")" 2>/dev/null || true)"
       catchall="$(catchall_service "${id}" | tr -d '\n' | json_str)"
-      units+=("{\"id\":\"${id}\",\"state\":\"${state:-unknown}\",\"enabled\":$([[ "${enabled}" == enabled ]] && echo true || echo false),\"catchAll\":${catchall},\"apiToken\":$([[ -f "${ETC_DIR}/${id}.api" ]] && echo true || echo false)}")
+      units+=("{\"id\":\"${id}\",\"state\":\"${state:-unknown}\",\"enabled\":$([[ "${enabled}" == enabled ]] && echo true || echo false),\"catchAll\":${catchall}}")
     done
   fi
   local joined=""
@@ -179,7 +178,7 @@ do_remove() {
   local id="$1" unit
   unit="$(unit_name "${id}")"
   systemctl disable --now "${unit}" >/dev/null 2>&1 || true
-  rm -f "/etc/systemd/system/${unit}" "${ETC_DIR}/${id}.env" "${ETC_DIR}/${id}.api"
+  rm -f "/etc/systemd/system/${unit}" "${ETC_DIR}/${id}.env"
   systemctl daemon-reload
   systemctl reset-failed "${unit}" >/dev/null 2>&1 || true
   echo "{\"ok\":true,\"id\":\"${id}\"}"
@@ -193,23 +192,17 @@ do_restart() {
   echo "{\"ok\":true,\"id\":\"${id}\",\"state\":\"$(unit_state "${id}")\"}"
 }
 
-# The API token is kept only when it works, so an old working token is never replaced by a bad one.
-do_set_api() {
-  local id="$1" tokfile="${TMP_DIR}/$1.api" token new out i
+# The API token is only needed for this call: it is deleted right after, whatever the result.
+do_set_catchall() {
+  local id="$1" tokfile="${TMP_DIR}/$1.api" out rc=0 i
   [[ -f "${tokfile}" ]] || fail "Token file missing"
-  token="$(tr -d '[:space:]' < "${tokfile}")"
+  out="$(python3 "${CATCHALL_PY}" ensure "${id}" "${ETC_DIR}/${id}.env" "${tokfile}")" || rc=$?
   rm -f "${tokfile}"
-  [[ "${token}" =~ ^[A-Za-z0-9_-]{30,256}$ ]] || fail "Invalid Cloudflare API token"
-  [[ -f "${ETC_DIR}/${id}.env" ]] || fail "Tunnel is not installed on this server"
-  new="${ETC_DIR}/${id}.api.new"
-  (umask 077; printf '%s\n' "${token}" > "${new}")
-  if ! out="$(python3 "${CATCHALL_PY}" ensure "${id}" "${ETC_DIR}/${id}.env" "${new}")"; then
-    rm -f "${new}"
-    [[ "${out}" == "{"* ]] || fail "Could not check the catch-all rule"
+  [[ "${out}" == "{"* ]] || fail "Could not set the catch-all rule"
+  if [[ "${rc}" -ne 0 ]]; then
     echo "${out}"
     exit 1
   fi
-  mv -f "${new}" "${ETC_DIR}/${id}.api"
   # Cloudflare pushes the change to cloudflared within seconds: wait so the panel shows it.
   if [[ "$(unit_state "${id}")" == active ]]; then
     for i in $(seq 1 8); do
@@ -220,37 +213,16 @@ do_set_api() {
   echo "${out}"
 }
 
-do_remove_api() {
-  rm -f "${ETC_DIR}/$1.api"
-  echo "{\"ok\":true,\"id\":\"$1\"}"
-}
-
-# One plain line per tunnel that was changed or needs attention.
-do_fix_catchall() {
-  local f id out service
+# One plain line per tunnel whose catch-all does not go to nginx.
+do_check_catchall() {
+  local f id service
   for f in "${ETC_DIR}"/*.env; do
     [[ -f "${f}" ]] || continue
     id="$(basename "${f}" .env)"
     valid_id "${id}" || continue
-    if [[ -f "${ETC_DIR}/${id}.api" ]]; then
-      out="$(python3 "${CATCHALL_PY}" ensure "${id}" "${f}" "${ETC_DIR}/${id}.api" || true)"
-      printf '%s' "${out}" | python3 -c '
-import json, sys
-tid, target = sys.argv[1:]
-try:
-    r = json.load(sys.stdin)
-except ValueError:
-    r = {"error": "unexpected answer"}
-if not r.get("ok"):
-    print("Warning: tunnel %s: catch-all rule not checked: %s" % (tid, r.get("error")))
-elif r.get("changed"):
-    print("Tunnel %s: catch-all rule changed from %s to %s" % (tid, r.get("previous"), target))
-' "${id}" "${CATCHALL_TARGET}" || true
-    else
-      service="$(catchall_service "${id}")"
-      if [[ -n "${service}" && "${service}" != "${CATCHALL_TARGET}" ]]; then
-        echo "Warning: tunnel ${id}: catch-all rule is ${service}, not ${CATCHALL_TARGET}. Add a Cloudflare API token in Settings → Tunnels to fix it."
-      fi
+    service="$(catchall_service "${id}")"
+    if [[ -n "${service}" && "${service}" != "${CATCHALL_TARGET}" ]]; then
+      echo "Warning: tunnel ${id}: catch-all rule is ${service}, not ${CATCHALL_TARGET}. Fix it with Set Rule in Settings → Tunnels."
     fi
   done
 }
@@ -259,6 +231,8 @@ elif r.get("changed"):
 # fallback, so it stayed in "Connecting" forever. Running tunnels are not restarted.
 do_repair_units() {
   local f changed=0
+  # An earlier version kept the Cloudflare API token here; it is no longer stored.
+  rm -f "${ETC_DIR}"/*.api "${ETC_DIR}"/*.api.new
   for f in /etc/systemd/system/"${UNIT_PREFIX}"*.service; do
     [[ -f "${f}" ]] && grep -q '^TimeoutStartSec=30$' "${f}" || continue
     sed -i 's/^TimeoutStartSec=30$/TimeoutStartSec=infinity/' "${f}"
@@ -275,15 +249,14 @@ case "${ACTION}" in
     ;;
   status) status_json ;;
   repair-units) do_repair_units ;;
-  fix-catchall) do_fix_catchall ;;
-  add|remove|restart|logs|set-api|remove-api)
+  check-catchall) do_check_catchall ;;
+  add|remove|restart|logs|set-catchall)
     valid_id "${ID}" || fail "Invalid tunnel id"
     case "${ACTION}" in
       add) do_add "${ID}" ;;
       remove) do_remove "${ID}" ;;
       restart) do_restart "${ID}" ;;
-      set-api) do_set_api "${ID}" ;;
-      remove-api) do_remove_api "${ID}" ;;
+      set-catchall) do_set_catchall "${ID}" ;;
       logs) echo "{\"ok\":true,\"log\":$(journal_tail "${ID}" 200 | json_str)}" ;;
     esac
     ;;

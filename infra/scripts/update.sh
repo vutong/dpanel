@@ -559,11 +559,11 @@ verify_panel || die "Panel does not answer on http://${PANEL_DOMAIN}/api/ping af
 ROLLBACK_ARMED=0
 prune_snapshots || true
 
-# Catch-all rule of the Cloudflare tunnels → nginx (http://127.0.0.1:80). Stored at Cloudflare, so a
-# rollback cannot restore it: only after the update succeeded, and never a reason to fail.
+# Catch-all rule of the Cloudflare tunnels: warn when it does not go to nginx (http://127.0.0.1:80).
+# Changing it needs a Cloudflare API token, which dpanel does not keep (Settings → Tunnels → Set Rule).
 while IFS= read -r line; do
   if [[ -n "${line}" ]]; then log "${line}"; fi
-done < <(bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" fix-catchall 2>>"${INSTALL_LOG}" || true)
+done < <(bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" check-catchall 2>>"${INSTALL_LOG}" || true)
 
 log "Update complete — version ${NEW_VER:-${REMOTE_VER:-?}}"
 log "Panel: http://${PANEL_DOMAIN}"

@@ -10,7 +10,7 @@ source "${SCRIPT_DIR}/host-chroot.sh"
 
 ACTION="${1:-status}"
 ID="${2:-}"
-[[ "${ACTION}" =~ ^(install|status|add|remove|restart|logs|set-api|remove-api)$ ]] || { echo '{"ok":false,"error":"Unknown action"}'; exit 1; }
+[[ "${ACTION}" =~ ^(install|status|add|remove|restart|logs|set-catchall)$ ]] || { echo '{"ok":false,"error":"Unknown action"}'; exit 1; }
 [[ -z "${ID}" || "${ID}" =~ ^[0-9a-f-]{36}$ ]] || { echo '{"ok":false,"error":"Invalid tunnel id"}'; exit 1; }
 
 host_exec "STACK_ROOT='${STACK_ROOT}' bash '${STACK_ROOT}/infra/scripts/host-tunnel-host.sh' ${ACTION} ${ID}"
