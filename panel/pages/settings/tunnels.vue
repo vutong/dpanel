@@ -162,7 +162,10 @@
             autocomplete="new-password"
             spellcheck="false"
           />
-          <p class="hint">{{ API_HINT }}</p>
+          <p class="hint">
+            <b>Create Cloudflare API Token:</b> API Tokens → Create Token → Start from scratch → Start with an Account
+            policy → choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+          </p>
         </div>
         <p v-if="createError" class="alert alert-error">{{ createError }}</p>
         <div class="modal-actions">
@@ -189,10 +192,9 @@
             autocomplete="new-password"
             spellcheck="false"
           />
-          <p class="hint">{{ API_HINT }}</p>
           <p class="hint">
-            How to create it in Cloudflare: API Tokens → Create Token → Start from scratch → Start with an Account policy →
-            choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+            <b>Create Cloudflare API Token:</b> API Tokens → Create Token → Start from scratch → Start with an Account
+            policy → choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
           </p>
         </div>
         <p v-if="ruleError" class="alert alert-error">{{ ruleError }}</p>
@@ -244,9 +246,6 @@ type TunnelsResponse = {
 }
 
 const CATCH_ALL = 'http://127.0.0.1:80'
-const API_HINT =
-  'Used once to set the catch-all rule to http://127.0.0.1:80, not saved. ' +
-  'Permission: Account → Cloudflare Tunnel → Edit, only for the account of this tunnel.'
 
 const { data, pending, refresh } = useFetch<TunnelsResponse>('/api/tunnels')
 const tunnels = computed(() => data.value?.tunnels ?? [])
