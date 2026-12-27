@@ -162,7 +162,10 @@
             autocomplete="new-password"
             spellcheck="false"
           />
-          <CloudflareTokenHint class="hint" :account-tag="formAccountTag" />
+          <p class="hint">
+            <b>Cloudflare API Token:</b> API Tokens → Create Token → Start from scratch → Start with an Account
+            policy → choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+          </p>
         </div>
         <p v-if="createError" class="alert alert-error">{{ createError }}</p>
         <div class="modal-actions">
@@ -189,7 +192,10 @@
             autocomplete="new-password"
             spellcheck="false"
           />
-          <CloudflareTokenHint class="hint" :account-tag="ruleFor.accountTag" />
+          <p class="hint">
+            <b>Cloudflare API Token:</b> API Tokens → Create Token → Start from scratch → Start with an Account
+            policy → choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+          </p>
         </div>
         <p v-if="ruleError" class="alert alert-error">{{ ruleError }}</p>
         <div class="modal-actions">
@@ -285,16 +291,6 @@ const createOpen = ref(false)
 const creating = ref(false)
 const createError = ref('')
 const form = reactive({ email: '', token: '', apiToken: '' })
-
-/** Account in the pasted tunnel token (base64 JSON, field `a`), for the API Tokens link. */
-const formAccountTag = computed(() => {
-  try {
-    const token = form.token.trim().split(/\s+/).pop() || ''
-    return String(JSON.parse(atob(token.replace(/-/g, '+').replace(/_/g, '/')))?.a || '')
-  } catch {
-    return ''
-  }
-})
 
 const ruleFor = ref<TunnelRow | null>(null)
 const ruleToken = ref('')
