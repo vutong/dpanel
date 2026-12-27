@@ -13,6 +13,8 @@ die() { echo "{\"ok\":false,\"error\":\"$*\"}" >&2; exit 1; }
 [[ -n "${IP}" ]] || die "IP required"
 [[ "${IP}" =~ ^[0-9a-fA-F:.]+$ ]] || die "Invalid IP"
 
+[[ -z "${JAIL}" || "${JAIL}" =~ ^[a-zA-Z0-9._-]+$ ]] || die "Invalid jail"
+
 if [[ -n "${JAIL}" ]]; then
   CMD="fail2ban-client set ${JAIL} unbanip ${IP}"
 else
@@ -21,10 +23,7 @@ set -e
 if ! command -v fail2ban-client >/dev/null 2>&1; then
   echo 'fail2ban not installed' >&2; exit 1
 fi
-for jail in \$(fail2ban-client status 2>/dev/null | sed -n 's/^Jail list:[[:space:]]*//p' | tr ',' ' '); do
-  jail=\$(echo \"\$jail\" | xargs)
-  [[ -n \"\$jail\" ]] && fail2ban-client set \"\$jail\" unbanip '${IP}' 2>/dev/null || true
-done
+fail2ban-client unban '${IP}'
 "
 fi
 

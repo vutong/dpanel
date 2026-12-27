@@ -28,7 +28,7 @@
           <tr>
             <td><code>nginx-dpanel-login</code></td>
             <td><code>/opt/stack/logs/nginx/access.log</code></td>
-            <td>Bans IPs after repeated <code>POST /api/auth/login</code> → 401</td>
+            <td>Bans IPs after repeated <code>POST /api/auth/login</code> → 401 / 429</td>
           </tr>
           <tr>
             <td><code>nginx-php-exploit</code></td>
@@ -43,8 +43,9 @@
       <summary>Cloudflare and real client IP</summary>
       <p>
         Nginx is configured with Cloudflare <code>real_ip</code> headers so access logs record the
-        visitor IP, not a Cloudflare edge IP. Fail2ban reads those logs — bans apply to the attacker,
-        not Cloudflare.
+        visitor IP, not a Cloudflare edge IP. The firewall however only sees Cloudflare's address: a ban
+        blocks visitors that connect <strong>directly</strong> to this VPS, not those coming through the
+        Cloudflare proxy or a Cloudflare Tunnel. Block those with a rule in the Cloudflare dashboard.
       </p>
       <p>
         Panel access via raw IP on port <strong>8443</strong> uses the same nginx log; the

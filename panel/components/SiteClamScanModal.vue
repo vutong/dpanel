@@ -24,7 +24,8 @@
         <template v-else>
           <div v-if="!clamInstalled" class="alert alert-warn">
             ClamAV is not installed on this VPS.
-            <NuxtLink to="/settings/clamav" class="link-inline">Install from Settings → ClamAV</NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/settings/clamav" class="link-inline">Install from Settings → ClamAV</NuxtLink>
+            <template v-else>Ask an administrator to install it.</template>
           </div>
 
           <div v-else-if="otherScanRunning" class="alert alert-warn">
@@ -41,8 +42,12 @@
             <div>
               <strong>Scan in progress</strong>
               <p class="muted">
-                Running in the background. You can close this dialog — results also appear under
-                <NuxtLink to="/settings/clamav?tab=results" class="link-inline">Settings → ClamAV → Results</NuxtLink>.
+                Running in the background.
+                <template v-if="isAdmin">
+                  You can close this dialog — results also appear under
+                  <NuxtLink to="/settings/clamav?tab=results" class="link-inline">Settings → ClamAV → Results</NuxtLink>.
+                </template>
+                <template v-else>You can close this dialog and open it again later for the result.</template>
               </p>
             </div>
           </div>
@@ -57,11 +62,11 @@
               <strong>{{ resultTitle(sessionResult) }}</strong>
               <p class="muted">{{ resultDetail(sessionResult) }}</p>
               <ul v-if="sessionResult.infected?.length" class="hit-list">
-                <li v-for="(h, i) in sessionResult.infected.slice(0, 8)" :key="i">
+                <li v-for="(h, i) in sessionResult.infected.slice(0, maxHits)" :key="i">
                   <code>{{ h.relPath || h.path }}</code>
                 </li>
-                <li v-if="sessionResult.infected.length > 8" class="muted">
-                  +{{ sessionResult.infected.length - 8 }} more — see Results
+                <li v-if="sessionResult.infected.length > maxHits" class="muted">
+                  +{{ sessionResult.infected.length - maxHits }} more — see Results
                 </li>
               </ul>
             </div>
@@ -96,7 +101,7 @@
 
         <footer class="stream-footer">
           <NuxtLink
-            v-if="sessionResult || isRunning"
+            v-if="isAdmin && (sessionResult || isRunning)"
             to="/settings/clamav?tab=results"
             class="btn btn-ghost btn-sm"
             @click="onClose"
@@ -135,6 +140,10 @@ const emit = defineEmits<{
   completed: [scan: ClamavScanDetail | ClamavScanSummary]
 }>()
 
+const { isAdmin } = useAuthMe()
+/** Users have no Results page, so they get every hit here. */
+const maxHits = computed(() => (isAdmin.value ? 8 : Infinity))
+
 const clamInstalled = ref(false)
 const precheckPending = ref(false)
 const lastScan = ref<ClamavScanSummary | null>(null)
@@ -161,8 +170,10 @@ const {
   startScan,
   startPoll,
   stopPoll,
-  fetchActive
+  fetchActive,
+  fetchScan
 } = useClamavScan({
+  domain: () => normalizedDomain.value,
   onComplete: (scan) => {
     sessionResult.value = scan as ClamavScanDetail
     lastScan.value = scan
@@ -223,7 +234,7 @@ function resultTitle(scan: ClamavScanSummary) {
 function resultDetail(scan: ClamavScanDetail | ClamavScanSummary) {
   if (scan.status === 'error') return scan.error || 'ClamAV reported an error'
   const n = scan.infectedCount ?? 0
-  if (n > 0) return `${n} infected file(s). Review Results for the full list.`
+  if (n > 0) return `${n} infected file(s).${isAdmin.value ? ' Review Results for the full list.' : ''}`
   const finished = scan.finishedAt ? formatTime(scan.finishedAt) : ''
   return finished ? `No infections found · ${finished}` : 'No infections found'
 }
@@ -235,18 +246,14 @@ async function precheck() {
   sessionScanId.value = null
   foreignActive.value = null
   try {
-    const clam = await $fetch<{
-      installed?: boolean
-      activeScan?: ClamavScanSummary | null
-    }>('/api/security/clamav')
-    clamInstalled.value = !!clam.installed
-
     if (normalizedDomain.value) {
       const site = await $fetch<{
+        installed?: boolean
         lastScan?: ClamavScanSummary | null
         activeScan?: ClamavScanSummary | null
         globalScanRunning?: boolean
-      }>(`/api/websites/${encodeURIComponent(normalizedDomain.value)}/clamav-scan`)
+      }>(`/api/websites/${encodeURIComponent(normalizedDomain.value)}/clamav-scan?check=1`)
+      clamInstalled.value = !!site.installed
       lastScan.value = site.lastScan ?? null
       const active = site.activeScan
       const ours =
@@ -257,8 +264,16 @@ async function precheck() {
         startPoll(active.id)
       } else if (site.globalScanRunning && active) {
         foreignActive.value = active
+      } else if (!isAdmin.value && lastScan.value && (lastScan.value.infectedCount ?? 0) > 0) {
+        // Users have no Results page: show the hits of the last scan again.
+        sessionResult.value = await fetchScan(lastScan.value.id)
       }
     } else {
+      const clam = await $fetch<{
+        installed?: boolean
+        activeScan?: ClamavScanSummary | null
+      }>('/api/security/clamav')
+      clamInstalled.value = !!clam.installed
       lastScan.value = null
       const active = clam.activeScan ?? (await fetchActive())
       if (active?.status === 'running' && active.id) {

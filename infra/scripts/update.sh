@@ -537,6 +537,17 @@ fi
 
 run_nginx_reload
 
+# Jail definitions and filters live in /etc/fail2ban on the host: bring them up to this version.
+if command -v fail2ban-client >/dev/null 2>&1; then
+  if systemctl is-active fail2ban >/dev/null 2>&1; then
+    log "Applying Fail2ban jails..."
+    bash "${STACK_ROOT}/infra/scripts/host-fail2ban-config-apply.sh" >> "${INSTALL_LOG}" 2>&1 \
+      || log "Warning: Fail2ban jails not applied — see ${INSTALL_LOG}"
+  else
+    log "Fail2ban is stopped — start it, then save Settings → Fail2ban to apply the new jails"
+  fi
+fi
+
 # Last gate: the panel must answer through nginx (a stack that "updated" but serves no panel
 # is a failed update — roll back).
 log "Checking the panel through nginx…"

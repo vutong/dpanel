@@ -20,6 +20,8 @@ export type ClamavScanDetail = ClamavScanSummary & {
 const POLL_MS = 4000
 
 export function useClamavScan(options?: {
+  /** Site pages: read state through the site's own API (/api/security routes are admin only). */
+  domain?: () => string | null | undefined
   onComplete?: (scan: ClamavScanDetail | ClamavScanSummary) => void
   showAlert?: (message: string, success: boolean) => void
 }) {
@@ -29,6 +31,11 @@ export function useClamavScan(options?: {
 
   let timer: ReturnType<typeof setInterval> | undefined
   let pollScanId: string | null = null
+
+  function siteUrl(): string | null {
+    const domain = options?.domain?.()?.trim().toLowerCase()
+    return domain ? `/api/websites/${encodeURIComponent(domain)}/clamav-scan` : null
+  }
 
   function stopPoll() {
     if (timer) {
@@ -41,6 +48,14 @@ export function useClamavScan(options?: {
 
   async function fetchActive(): Promise<ClamavScanSummary | null> {
     try {
+      const site = siteUrl()
+      if (site) {
+        const res = await $fetch<{ domain?: string; activeScan?: ClamavScanSummary | null }>(site)
+        // Only this site's own scan can be followed here (not an all-apps scan).
+        const scan = res.activeScan
+        activeScan.value = scan?.domain && scan.domain === res.domain ? scan : null
+        return activeScan.value
+      }
       const res = await $fetch<{ scan?: ClamavScanSummary | null }>(
         '/api/security/clamav/scans?active=1'
       )
@@ -53,8 +68,9 @@ export function useClamavScan(options?: {
 
   async function fetchScan(id: string): Promise<ClamavScanDetail | null> {
     try {
+      const base = siteUrl() ?? '/api/security/clamav/scans'
       const res = await $fetch<{ scan?: ClamavScanDetail | null }>(
-        `/api/security/clamav/scans?id=${encodeURIComponent(id)}`
+        `${base}?id=${encodeURIComponent(id)}`
       )
       if (res.scan) {
         selectedScan.value = res.scan

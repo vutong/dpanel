@@ -554,7 +554,7 @@ const hasActiveRelease = computed(() => !!runtimeView.value?.activeRelease)
 const clamScanOpen = ref(false)
 const { msg, ok, alertKey, clearAlert, showAlert } = usePageAlert()
 const { activeScan, polling: scanPolling, startPoll: startClamPoll, resumePollIfRunning: resumeClamPoll } =
-  useClamavScan()
+  useClamavScan({ domain: () => domainParam.value })
 const scanLocked = computed(() => scanPolling.value || activeScan.value?.status === 'running')
 
 const busy = ref(false)
@@ -757,7 +757,7 @@ function onStreamDone(payload: { ok: boolean; message: string }) {
 // Resume the console after F5 if a site op is still running or failed.
 onMounted(() => {
   if (!import.meta.client || !domainParam.value) return
-  void resumeClamPoll()
+  if (can(domainParam.value, 'files')) void resumeClamPoll()
   void $fetch<{ status?: string; op?: string }>(`/api/websites/${encodeURIComponent(domainParam.value)}/operation`)
     .then((s) => {
       const op = s.op

@@ -1,9 +1,10 @@
 import { requireSitePerm } from '../../../utils/auth-guard'
 import { beginClamavScan } from '../../../utils/clamav-scans'
+import { isAdminRole } from '../../../utils/permissions'
 import { assertSiteActive, getSite } from '../../../utils/sites'
 
 export default defineEventHandler(async (event) => {
-  requireSitePerm(event, 'files')
+  const principal = requireSitePerm(event, 'files')
   const domain = decodeURIComponent(getRouterParam(event, 'domain') || '').trim().toLowerCase()
   if (!domain) {
     throw createError({ statusCode: 400, statusMessage: 'Domain is required' })
@@ -24,7 +25,8 @@ export default defineEventHandler(async (event) => {
   if (!result.accepted) {
     throw createError({
       statusCode: 409,
-      statusMessage: result.message || 'Scan already running'
+      // The message names the website being scanned: for admins only.
+      statusMessage: (isAdminRole(principal.role) && result.message) || 'Another scan is already running'
     })
   }
 

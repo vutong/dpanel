@@ -53,7 +53,7 @@ Gọi `host-fail2ban-install.sh` + `host-clamav-install.sh` (wrapper `host-secur
 | Jail | Log | Mục đích |
 |------|-----|----------|
 | `sshd` | `/var/log/auth.log` | Brute SSH |
-| `nginx-dpanel-login` | `/opt/stack/logs/nginx/access.log` | `POST /api/auth/login` → 401 |
+| `nginx-dpanel-login` | `/opt/stack/logs/nginx/access.log` | `POST /api/auth/login` → 401 / 429 |
 | `nginx-php-exploit` | cùng access.log | Bot quét `.env`, `.git`, … |
 
 Config: [`infra/security/fail2ban/`](../infra/security/fail2ban/)
@@ -158,7 +158,7 @@ Dashboard hiển thị widget Security (trạng thái Fail2ban/ClamAV).
 | GET | `/api/security/clamav/scans` | Lịch sử (`?limit=&domain=&active=1&id=`) |
 | POST | `/api/security/clamav/update` | freshclam |
 | POST | `/api/security/clamav/scan` | `{ "domain?", "background?" }` — mặc định background |
-| GET | `/api/websites/[domain]/clamav-scan` | Last scan + active scan cho site |
+| GET | `/api/websites/[domain]/clamav-scan` | Last scan + active scan cho site (quyền `view`); `?id=` chi tiết một lần quét của site, `?check=1` kiểm tra ClamAV đã cài (quyền `files`) |
 | POST | `/api/websites/[domain]/clamav-scan` | Bắt đầu scan site (background) |
 
 ---
@@ -191,7 +191,7 @@ Dashboard hiển thị widget Security (trạng thái Fail2ban/ClamAV).
 ## Vận hành & rủi ro
 
 1. **Ban nhầm SSH** — luôn test jail trước; giữ session SSH mở khi bật Fail2ban lần đầu.
-2. **Cloudflare** — `real_ip` đã cấu hình nginx; Fail2ban thấy IP client qua access log.
+2. **Cloudflare** — `real_ip` đã cấu hình nginx; Fail2ban thấy IP client qua access log, nhưng firewall chỉ thấy IP Cloudflare: ban không chặn được khách đi qua proxy / Tunnel của Cloudflare (chặn bằng rule trên Cloudflare).
 3. **Port 8443** — panel qua IP; jail `nginx-dpanel-login` áp dụng cùng log.
 4. **RAM thấp** — ClamAV scan full `apps/` tốn CPU/RAM; scan từng site khi VPS nhỏ.
 5. **freshclam** — lần đầu tải DB có thể mất vài phút.

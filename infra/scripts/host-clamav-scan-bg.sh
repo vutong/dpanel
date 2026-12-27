@@ -25,17 +25,17 @@ fi
 
 echo "[$(date -Iseconds)] Starting scan id=${SCAN_ID} target=${DOMAIN:-all}" >&2
 
-RAW=""
-if RAW="$("${SCAN_SCRIPT}" "${ARGS[@]}" 2>&1)"; then
+# Through a file, not the environment: a long result exceeds the 128 KB limit of one variable.
+RAW_FILE="$(mktemp)"
+trap 'rm -f "${RAW_FILE}"' EXIT
+if bash "${SCAN_SCRIPT}" "${ARGS[@]}" > "${RAW_FILE}" 2>&1; then
   :
 else
   RC=$?
   echo "[$(date -Iseconds)] Scan script exit ${RC}" >&2
 fi
 
-JSON_LINE="$(echo "${RAW}" | grep -E '^\{.*\}$' | tail -1 || true)"
-
-export STACK_ROOT SCAN_ID DOMAIN SCAN_JSON="${JSON_LINE}" SCAN_RAW="${RAW}"
+export STACK_ROOT SCAN_ID DOMAIN RAW_FILE
 python3 <<'PY'
 import json, os
 from datetime import datetime, timezone
@@ -43,8 +43,10 @@ from datetime import datetime, timezone
 stack = os.environ.get("STACK_ROOT", "/opt/stack")
 scan_id = os.environ.get("SCAN_ID", "")
 domain = os.environ.get("DOMAIN", "").strip().lower()
-raw_json = os.environ.get("SCAN_JSON", "").strip()
-raw_out = os.environ.get("SCAN_RAW", "")
+with open(os.environ["RAW_FILE"], encoding="utf-8", errors="replace") as f:
+    raw_out = f.read()
+json_lines = [l.strip() for l in raw_out.splitlines() if l.startswith("{") and l.rstrip().endswith("}")]
+raw_json = json_lines[-1] if json_lines else ""
 
 scans_dir = os.path.join(stack, "data", "panel", "clamav-scans")
 detail_path = os.path.join(scans_dir, f"{scan_id}.json")
@@ -91,6 +93,7 @@ detail.update({
 })
 if not ok:
     detail["error"] = result.get("error") or "Scan failed"
+    print(detail["error"])
 if result.get("scanPath"):
     detail["scanPath"] = result["scanPath"]
 if result.get("target"):

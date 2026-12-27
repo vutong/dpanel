@@ -50,7 +50,8 @@ type DomainScanMeta = {
 }
 
 const MAX_INDEX = 100
-const STUCK_GRACE_MS = 30 * 60_000
+/** The scan script writes its result before it exits: no process + no result = it was killed. */
+const STUCK_GRACE_MS = 60_000
 
 export function clamavScansDir(): string {
   return join(stackRoot(), 'data', 'panel', 'clamav-scans')

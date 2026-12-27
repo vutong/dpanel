@@ -192,8 +192,7 @@ def main():
     elif MODE == "jails":
         for jail in jail_names:
             js = f2b(f"status {jail}")
-            enabled_raw = f2b(f"get {jail} enabled").strip().lower()
-            enabled = enabled_raw in ("true", "1", "yes")
+            enabled = True  # only running jails are listed; "get <jail> enabled" does not exist
             out["jails"].append(
                 {
                     "name": jail,
