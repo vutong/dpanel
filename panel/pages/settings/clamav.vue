@@ -212,6 +212,7 @@
           :sites="sites"
           :selected-id="selectedScanId"
           @select="onSelectScan"
+          @cleared="selectedScanId = null"
         />
         <div ref="resultEl" class="result-anchor">
           <ClamavResultsPanel

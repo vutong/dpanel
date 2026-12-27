@@ -5,6 +5,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -363,6 +364,37 @@ export function completeSyncScan(
   upsertIndexSummary(detail)
   recordClamavScanEventsIfNeeded(id)
   return detail
+}
+
+/**
+ * Delete scan results and their logs: of one site, or all. A running scan is kept; quarantined
+ * files and security events are stored elsewhere and stay.
+ */
+export function clearScanHistory(domain?: string): number {
+  const site = domain?.trim().toLowerCase() || ''
+  const scans = readScanIndex().scans.map((s) => resolveClamavScanSummary(s))
+  const drop = scans.filter((s) => s.status !== 'running' && (!site || s.domain === site))
+  const keep = scans.filter((s) => !drop.includes(s))
+  writeScanIndex({ scans: keep })
+
+  const ids = new Set(drop.map((s) => sanitizeScanId(s.id)))
+  if (site) {
+    rmSync(clamavDomainMetaPath(site), { force: true })
+  } else {
+    // Also results that already fell out of the index.
+    const keepIds = new Set(keep.map((s) => sanitizeScanId(s.id)))
+    for (const name of readdirSync(clamavScansDir())) {
+      const id = name.endsWith('.json') ? name.slice(0, -5) : ''
+      if (id && id !== 'index' && !keepIds.has(id)) ids.add(id)
+    }
+    rmSync(join(clamavScansDir(), 'by-domain'), { recursive: true, force: true })
+  }
+  for (const id of ids) {
+    if (!id) continue
+    rmSync(clamavScanDetailPath(id), { force: true })
+    rmSync(clamavScanLogPath(id), { force: true })
+  }
+  return drop.length
 }
 
 export function clearOldScanLogs(): number {

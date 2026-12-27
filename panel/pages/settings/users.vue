@@ -53,7 +53,7 @@
             <td><span class="pill pill-accent">Owner</span></td>
             <td><span class="status-active">Active</span></td>
             <td class="muted">All</td>
-            <td class="col-actions muted meta">Change with Set Password or <code>dpanel setpass</code></td>
+            <td class="col-actions muted meta">Change with Set Pass or <code>dpanel setpass</code></td>
           </tr>
           <tr v-for="u in users" :key="u.id">
             <td>

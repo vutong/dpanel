@@ -1,6 +1,6 @@
 <template>
   <div>
-    <h1>Set Password</h1>
+    <h1>Set Pass</h1>
     <p class="page-desc">
       Change the panel login password for
       <strong v-if="email">{{ email }}</strong>
@@ -47,7 +47,8 @@
         />
       </div>
       <button class="btn btn-primary" type="submit" :disabled="submitting">
-        {{ submitting ? 'Updating…' : 'Update password' }}
+        <AppIcon name="check" :size="16" />
+        {{ submitting ? 'Updating…' : 'Update' }}
       </button>
     </form>
   </div>
@@ -81,7 +82,7 @@ async function submit() {
 
   submitting.value = true
   try {
-    await $fetch('/api/auth/set-password', {
+    await $fetch('/api/auth/setpass', {
       method: 'POST',
       body: {
         currentPassword: currentPassword.value,

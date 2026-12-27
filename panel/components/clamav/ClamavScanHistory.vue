@@ -12,7 +12,17 @@
         <AppIcon name="refresh" :size="14" />
         {{ loading ? 'Refreshing…' : 'Refresh' }}
       </button>
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        :disabled="loading || clearing || !hasFinished"
+        @click="clearHistory"
+      >
+        <AppIcon name="trash" :size="14" />
+        {{ clearing ? 'Clearing…' : 'Clear' }}
+      </button>
     </div>
+    <p v-if="error" class="alert alert-error" role="alert">{{ error }}</p>
 
     <div v-if="loading" class="card table-wrap" aria-busy="true">
       <table class="table">
@@ -92,11 +102,14 @@ const props = defineProps<{
 }>()
 
 /** byUser: false when the newest scan is opened automatically. */
-const emit = defineEmits<{ select: [id: string, byUser: boolean] }>()
+const emit = defineEmits<{ select: [id: string, byUser: boolean]; cleared: [] }>()
 
 const scans = ref<ClamavScanSummary[]>([])
 const filterDomain = ref('')
 const loading = ref(false)
+const clearing = ref(false)
+const error = ref('')
+const hasFinished = computed(() => scans.value.some((s) => s.status !== 'running'))
 
 async function load() {
   loading.value = true
@@ -113,6 +126,26 @@ async function load() {
     scans.value = []
   } finally {
     loading.value = false
+  }
+}
+
+async function clearHistory() {
+  const domain = filterDomain.value
+  const what = domain ? `the scan history of ${domain}` : 'the whole scan history'
+  if (!confirm(`Delete ${what}? This cannot be undone.\n\nWebsite files and quarantined files are not affected.`)) {
+    return
+  }
+  clearing.value = true
+  error.value = ''
+  try {
+    await $fetch('/api/security/clamav/scans', { method: 'DELETE', query: domain ? { domain } : {} })
+    emit('cleared')
+    await nextTick() // selectedId is empty now: load() opens the newest scan left
+    await load()
+  } catch (e: unknown) {
+    error.value = fetchApiErrorMessage(e, 'Could not clear the history')
+  } finally {
+    clearing.value = false
   }
 }
 

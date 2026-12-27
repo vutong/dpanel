@@ -6,7 +6,7 @@ function userAllowed(path: string, me: AuthMe): boolean {
   const any = (perm: SitePerm) => Object.values(sites).some((l) => l.includes(perm))
   const on = (domain: string, perm: SitePerm) => !!sites[domain.toLowerCase()]?.includes(perm)
 
-  if (path === '/websites' || path === '/settings/set-password') return true
+  if (path === '/websites' || path === '/settings/setpass') return true
   if (path === '/') return me.dashboard
   if (path === '/settings/api-keys') return false
   if (path === '/databases/create') return false

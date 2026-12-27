@@ -27,6 +27,7 @@
       />
       <div class="key-actions">
         <button type="button" class="btn btn-primary" :disabled="deploying || !keyStep.deployKey" @click="deployAfterKey">
+          <AppIcon name="rocket" :size="16" />
           {{ deploying ? 'Starting…' : 'I added the key — Deploy' }}
         </button>
         <NuxtLink class="btn btn-ghost" :to="`/websites/${encodeURIComponent(keyStep.domain)}`">Open site</NuxtLink>
@@ -74,6 +75,7 @@
             :disabled="detecting || !githubUrl.trim()"
             @click="detect"
           >
+            <AppIcon name="scan" :size="14" />
             {{ detecting ? 'Checking repository…' : 'Detect runtime' }}
           </button>
           <span v-if="detectText" class="hint detect-text">{{ detectText }}</span>
@@ -97,6 +99,7 @@
       </div>
 
       <button class="btn btn-primary" type="submit" :disabled="submitting || streamOpen">
+        <AppIcon :name="willDeploy ? 'rocket' : 'plus'" :size="16" />
         {{ submitting ? 'Creating…' : willDeploy ? 'Create & deploy' : 'Create' }}
       </button>
     </form>

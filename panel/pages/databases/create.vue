@@ -63,7 +63,8 @@
         </div>
       </div>
       <button class="btn btn-primary" type="submit" :disabled="submitting || !sites.length">
-        {{ submitting ? 'Creating…' : 'Create database' }}
+        <AppIcon name="plus" :size="16" />
+        {{ submitting ? 'Creating…' : 'Create' }}
       </button>
     </form>
     <div v-if="created" class="card creds">

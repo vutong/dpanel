@@ -155,7 +155,7 @@ Dashboard hiển thị widget Security (trạng thái Fail2ban/ClamAV).
 | GET | `/api/security/clamav/detail` | Version, binary paths, log paths |
 | POST | `/api/security/clamav/start` | Start clamav-daemon + freshclam |
 | GET | `/api/security/clamav/logs` | Tail log (`?lines=200&grep=&source=clamav\|freshclam\|clamd\|scan`) |
-| GET | `/api/security/clamav/scans` | Lịch sử (`?limit=&domain=&active=1&id=`) |
+| GET | `/api/security/clamav/scans` | Lịch sử (`?limit=&domain=&active=1&id=`); `DELETE` xóa lịch sử (`?domain=` chỉ một site) |
 | POST | `/api/security/clamav/update` | freshclam |
 | GET | `/api/security/clamav/file` | Nội dung file nhiễm dạng văn bản (`?scanId=&path=` hoặc `?id=` file đang cách ly) |
 | GET, POST | `/api/security/clamav/quarantine` | Danh sách cách ly (`?scanId=` kèm trạng thái từng file) / cách ly `{ scanId, paths }` |

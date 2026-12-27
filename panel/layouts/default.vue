@@ -45,7 +45,7 @@
           <AppIcon name="settings" :size="14" class="section-icon" />
           Settings
         </p>
-        <SidebarNavLink to="/settings/set-password" icon="lock" label="Set Password" />
+        <SidebarNavLink to="/settings/setpass" icon="lock" label="Set Pass" />
         <SidebarNavLink v-if="isAdmin" to="/settings/api-keys" icon="key" label="API Keys" />
         <SidebarNavLink v-if="isAdmin" to="/settings/users" icon="users" label="Users" />
         <SidebarNavLink v-if="isAdmin" to="/settings/tunnels" icon="cloud" label="Tunnels" />
