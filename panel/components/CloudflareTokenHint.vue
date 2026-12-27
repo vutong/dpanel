@@ -1,7 +1,7 @@
 <template>
   <p>
-    <b>Cloudflare API Token:</b>
-    <a :href="url" target="_blank" rel="noopener noreferrer">API Tokens</a>
+    <b>Cloudflare API Token:</b>{{ ' ' }}
+    <a class="token-link" :href="url" target="_blank" rel="noopener noreferrer">API Tokens</a>{{ ' ' }}
     <IconButton
       class="copy-link"
       :icon="copyFeedback ? 'check' : 'copy'"
@@ -28,10 +28,16 @@ const url = computed(() =>
 </script>
 
 <style scoped>
-p .copy-link {
+.token-link:hover {
+  text-decoration: none;
+}
+/* Plain inline icon: no box, also on hover. */
+p .copy-link,
+p .copy-link:hover:not(:disabled) {
   width: 1.35rem;
   height: 1.35rem;
-  border-radius: 5px;
+  border: 0;
+  background: none;
   vertical-align: middle;
 }
 </style>
