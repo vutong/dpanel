@@ -17,7 +17,6 @@
 #   host-tunnel-host.sh set-catchall <uuid>  point the catch-all rule to nginx, with the Cloudflare API
 #                                            token from tunnel-tmp/<uuid>.api (used once, not kept)
 #   host-tunnel-host.sh check-catchall     warn about tunnels with another catch-all; plain text (update.sh)
-#   host-tunnel-host.sh repair-units       bring units written by older versions up to date (update.sh)
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
@@ -227,26 +226,12 @@ do_check_catchall() {
   done
 }
 
-# Units from older versions had TimeoutStartSec=30: systemd killed cloudflared before the HTTP/2
-# fallback, so it stayed in "Connecting" forever. Running tunnels are not restarted.
-do_repair_units() {
-  local f changed=0
-  for f in /etc/systemd/system/"${UNIT_PREFIX}"*.service; do
-    [[ -f "${f}" ]] && grep -q '^TimeoutStartSec=30$' "${f}" || continue
-    sed -i 's/^TimeoutStartSec=30$/TimeoutStartSec=infinity/' "${f}"
-    changed=1
-  done
-  if [[ "${changed}" -eq 1 ]]; then systemctl daemon-reload; fi
-  echo '{"ok":true}'
-}
-
 case "${ACTION}" in
   install)
     install_cloudflared || fail "Could not install cloudflared"
     status_json
     ;;
   status) status_json ;;
-  repair-units) do_repair_units ;;
   check-catchall) do_check_catchall ;;
   add|remove|restart|logs|set-catchall)
     valid_id "${ID}" || fail "Invalid tunnel id"

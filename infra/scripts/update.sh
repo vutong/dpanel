@@ -514,9 +514,6 @@ if [[ "${DPANEL_SKIP_CLOUDFLARED:-}" != "1" ]] && ! command -v cloudflared >/dev
   bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" install >> "${INSTALL_LOG}" 2>&1 \
     || log "Warning: cloudflared install failed — install from panel Settings → Tunnels"
 fi
-# Tunnel units on the host (not in the snapshot: the new setting also works with the old code).
-bash "${STACK_ROOT}/infra/scripts/host-tunnel-host.sh" repair-units >> "${INSTALL_LOG}" 2>&1 \
-  || log "Warning: could not update Cloudflare tunnel units"
 
 systemctl start unattended-upgrades.service unattended-upgrades.timer 2>/dev/null || true
 
