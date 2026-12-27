@@ -213,7 +213,14 @@
           :selected-id="selectedScanId"
           @select="onSelectScan"
         />
-        <ClamavResultsPanel :scan-id="selectedScanId" />
+        <div ref="resultEl" class="result-anchor">
+          <ClamavResultsPanel
+            ref="resultsRef"
+            :scan-id="selectedScanId"
+            @changed="quarantineRef?.refresh?.()"
+          />
+        </div>
+        <ClamavQuarantine ref="quarantineRef" @changed="resultsRef?.loadStates?.()" />
       </template>
     </div>
 
@@ -268,6 +275,9 @@ const startBusy = ref(false)
 const refreshBusy = ref(false)
 const selectedScanId = ref<string | null>(null)
 const historyRef = ref<{ refresh?: () => void } | null>(null)
+const resultEl = ref<HTMLElement | null>(null)
+const resultsRef = ref<{ loadStates?: () => Promise<void> } | null>(null)
+const quarantineRef = ref<{ refresh?: () => Promise<void> } | null>(null)
 const scanModalOpen = ref(false)
 const scanModalDomain = ref<string | null>(null)
 
@@ -495,8 +505,10 @@ function onScanModalCompleted(scan: ClamavScanSummary) {
   void load(true)
 }
 
-function onSelectScan(id: string) {
+function onSelectScan(id: string, byUser: boolean) {
   selectedScanId.value = id
+  // The result is below the history table — often outside the screen.
+  if (byUser) void nextTick(() => resultEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
 
 function formatTime(iso: string) {

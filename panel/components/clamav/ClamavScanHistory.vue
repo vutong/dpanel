@@ -71,7 +71,7 @@
                 type="button"
                 class="btn btn-ghost btn-sm"
                 :disabled="s.status === 'running'"
-                @click="emit('select', s.id)"
+                @click="emit('select', s.id, true)"
               >
                 View
               </button>
@@ -91,7 +91,8 @@ const props = defineProps<{
   selectedId?: string | null
 }>()
 
-const emit = defineEmits<{ select: [id: string] }>()
+/** byUser: false when the newest scan is opened automatically. */
+const emit = defineEmits<{ select: [id: string, byUser: boolean] }>()
 
 const scans = ref<ClamavScanSummary[]>([])
 const filterDomain = ref('')
@@ -106,6 +107,8 @@ async function load() {
       `/api/security/clamav/scans?${q}`
     )
     scans.value = res.scans ?? []
+    const newest = scans.value.find((s) => s.status !== 'running')
+    if (!props.selectedId && newest) emit('select', newest.id, false)
   } catch {
     scans.value = []
   } finally {

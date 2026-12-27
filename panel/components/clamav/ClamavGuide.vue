@@ -55,6 +55,21 @@
     </details>
 
     <details class="guide-section">
+      <summary>Infected files and quarantine</summary>
+      <p>
+        ClamAV never deletes or changes files by itself. Under <strong>Results</strong> you can
+        <strong>View</strong> an infected file as plain text and <strong>Quarantine</strong> it: the file
+        moves out of the website to <code>data/panel/clamav-quarantine/</code>, readable by root only.
+        From the Quarantine list, <strong>Restore</strong> a false positive or <strong>Delete</strong> the
+        file for good.
+      </p>
+      <p>
+        Malware is often injected into a real file such as <code>index.php</code>. The website stops
+        working without it, so put a clean copy back from GitHub or a backup.
+      </p>
+    </details>
+
+    <details class="guide-section">
       <summary>Not included yet</summary>
       <p>
         On-access scanning (clamonacc), automatic quarantine, and scheduled scans are planned — see

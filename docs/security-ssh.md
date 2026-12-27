@@ -103,7 +103,7 @@ Chưa có: clamonacc on-access, quarantine tự động (xem next-step-security.
 - Route: `/settings/clamav` — tabs: **Overview**, **Scan**, **Results**, **Logs**, **Guide**
 - Overview: trạng thái daemon/freshclam, cài/update/start, recent malware events
 - Scan: quét all apps hoặc chọn site; hiển thị lock khi scan đang chạy
-- Results: lịch sử + chi tiết file infected
+- Results: lịch sử + chi tiết file infected; xem nội dung file (dạng văn bản), **cách ly** vào `data/panel/clamav-quarantine/`, khôi phục hoặc xóa hẳn (chỉ admin)
 - Logs: tail clamav / freshclam / clamd / latest panel scan log
 - Guide: hướng dẫn in-panel + CLI
 - **Websites → [domain] → Security → Scan Virus** — modal pre-check ClamAV, badge last scan
@@ -157,6 +157,9 @@ Dashboard hiển thị widget Security (trạng thái Fail2ban/ClamAV).
 | GET | `/api/security/clamav/logs` | Tail log (`?lines=200&grep=&source=clamav\|freshclam\|clamd\|scan`) |
 | GET | `/api/security/clamav/scans` | Lịch sử (`?limit=&domain=&active=1&id=`) |
 | POST | `/api/security/clamav/update` | freshclam |
+| GET | `/api/security/clamav/file` | Nội dung file nhiễm dạng văn bản (`?scanId=&path=` hoặc `?id=` file đang cách ly) |
+| GET, POST | `/api/security/clamav/quarantine` | Danh sách cách ly (`?scanId=` kèm trạng thái từng file) / cách ly `{ scanId, paths }` |
+| POST, DELETE | `/api/security/clamav/quarantine/[id]/restore`, `/api/security/clamav/quarantine/[id]` | Khôi phục (không ghi đè) / xóa hẳn |
 | POST | `/api/security/clamav/scan` | `{ "domain?", "background?" }` — mặc định background |
 | GET | `/api/websites/[domain]/clamav-scan` | Last scan + active scan cho site (quyền `view`); `?id=` chi tiết một lần quét của site, `?check=1` kiểm tra ClamAV đã cài (quyền `files`) |
 | POST | `/api/websites/[domain]/clamav-scan` | Bắt đầu scan site (background) |
