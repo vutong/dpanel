@@ -102,15 +102,12 @@
             <td class="col-actions">
               <div class="actions">
                 <IconButton icon="file" title="Logs" @click="openLogs(row)" />
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm set-rule"
+                <IconButton
+                  icon="key"
+                  title="Set Rule"
                   :disabled="busyId === row.id || row.state === 'missing'"
                   @click="openRule(row)"
-                >
-                  <AppIcon name="link" :size="14" />
-                  Set Rule
-                </button>
+                />
                 <IconButton icon="refresh" title="Restart" :disabled="busyId === row.id" @click="restart(row)" />
                 <IconButton
                   icon="trash"
@@ -198,6 +195,7 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" :disabled="ruleBusy" @click="closeRule">Cancel</button>
           <button type="button" class="btn btn-primary" :disabled="ruleBusy" @click="setRule">
+            <AppIcon name="key" :size="16" />
             {{ ruleBusy ? 'Setting…' : 'Set Rule' }}
           </button>
         </div>
@@ -492,12 +490,6 @@ function openLogs(row: TunnelRow) {
 }
 .actions {
   display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-.set-rule {
-  display: inline-flex;
-  align-items: center;
   gap: 0.35rem;
 }
 .meta {
