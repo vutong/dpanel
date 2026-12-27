@@ -231,8 +231,6 @@ do_check_catchall() {
 # fallback, so it stayed in "Connecting" forever. Running tunnels are not restarted.
 do_repair_units() {
   local f changed=0
-  # An earlier version kept the Cloudflare API token here; it is no longer stored.
-  rm -f "${ETC_DIR}"/*.api "${ETC_DIR}"/*.api.new
   for f in /etc/systemd/system/"${UNIT_PREFIX}"*.service; do
     [[ -f "${f}" ]] && grep -q '^TimeoutStartSec=30$' "${f}" || continue
     sed -i 's/^TimeoutStartSec=30$/TimeoutStartSec=infinity/' "${f}"
