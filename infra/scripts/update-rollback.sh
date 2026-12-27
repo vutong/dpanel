@@ -16,12 +16,19 @@
 #                  dpanel-rollback/<service>:<id> so no prune removes them)
 #   meta.env, rollback.sh, .complete
 #
+# DPANEL_ROLLBACK_KEEP_SITES=1 (rollback asked by a person: Dashboard button, dpanel
+# update-rollback): days may have passed since the snapshot, so everything that changes with
+# normal use stays as it is now — .env, CREDENTIALS.txt, compose.d/, site vhosts, api-keys.json,
+# site-env/. Otherwise sites, keys and secrets created after the update would be lost.
+# Without it (update.sh rolling back its own failure) those are restored too.
+#
 # Site containers (compose projects dpsite-*), apps/<domain>, databases and site state are
 # never touched by the update, so they are not part of the snapshot.
 set -uo pipefail
 
 SNAP="${1:-}"
 INSTALL_LOG="${INSTALL_LOG:-/var/log/dpanel-update.log}"
+KEEP_SITES="${DPANEL_ROLLBACK_KEEP_SITES:-0}"
 
 log() {
   local line="[dpanel] $(date '+%Y-%m-%d %H:%M:%S') rollback: $*"
@@ -56,19 +63,31 @@ step() {
 log "Restoring snapshot ${SNAP_ID} (version ${SNAP_VERSION:-?}, taken ${SNAP_CREATED:-?})"
 
 # 1. Stack files — --delete removes files the update added; excluded paths are protected.
-step "restore stack files" rsync -a --delete \
+CODE_EXCLUDES=()
+[[ "${KEEP_SITES}" == 1 ]] && CODE_EXCLUDES=(--exclude '/infra/nginx/conf.d/')
+step "restore stack files" rsync -a --delete "${CODE_EXCLUDES[@]}" \
   --exclude '.git' --exclude 'node_modules' --exclude '.output' --exclude '.nuxt' \
   --exclude '.env' --exclude 'data/' --exclude 'apps/' --exclude 'logs/' \
   --exclude 'compose.d/' --exclude 'CREDENTIALS.txt' \
   "${SNAP}/code/" "${STACK_ROOT}/"
 
-step "restore .env" cp -a "${SNAP}/.env" "${STACK_ROOT}/.env"
-if [[ -f "${SNAP}/CREDENTIALS.txt" ]]; then
-  step "restore CREDENTIALS.txt" cp -a "${SNAP}/CREDENTIALS.txt" "${STACK_ROOT}/CREDENTIALS.txt"
-fi
-if [[ -d "${SNAP}/compose.d" ]]; then
-  mkdir -p "${STACK_ROOT}/compose.d"
-  step "restore compose.d" rsync -a --delete "${SNAP}/compose.d/" "${STACK_ROOT}/compose.d/"
+# Current .env stays; only the version number goes back.
+restore_env_version() {
+  local line
+  line="$(grep -E '^DPANEL_VERSION=' "${SNAP}/.env" | head -1)"
+  [[ -z "${line}" ]] || sed -i "s|^DPANEL_VERSION=.*|${line}|" "${STACK_ROOT}/.env"
+}
+if [[ "${KEEP_SITES}" == 1 ]]; then
+  step "restore version in .env" restore_env_version
+else
+  step "restore .env" cp -a "${SNAP}/.env" "${STACK_ROOT}/.env"
+  if [[ -f "${SNAP}/CREDENTIALS.txt" ]]; then
+    step "restore CREDENTIALS.txt" cp -a "${SNAP}/CREDENTIALS.txt" "${STACK_ROOT}/CREDENTIALS.txt"
+  fi
+  if [[ -d "${SNAP}/compose.d" ]]; then
+    mkdir -p "${STACK_ROOT}/compose.d"
+    step "restore compose.d" rsync -a --delete "${SNAP}/compose.d/" "${STACK_ROOT}/compose.d/"
+  fi
 fi
 
 # 2. Panel data the update edits.
@@ -80,9 +99,9 @@ restore_data_file() {
     rm -f "${STACK_ROOT}/data/panel/${name}"
   fi
 }
-step "restore api-keys.json" restore_data_file api-keys.json
 step "restore version.json" restore_data_file version.json
-if [[ -d "${SNAP}/data/site-env" ]]; then
+[[ "${KEEP_SITES}" == 1 ]] || step "restore api-keys.json" restore_data_file api-keys.json
+if [[ "${KEEP_SITES}" != 1 && -d "${SNAP}/data/site-env" ]]; then
   step "restore site-env" rsync -a --delete "${SNAP}/data/site-env/" "${STACK_ROOT}/data/panel/site-env/"
 fi
 
@@ -126,7 +145,12 @@ restart_stack() {
   STACK_ROOT="${STACK_ROOT}" bash -c '
     set -uo pipefail
     source "${STACK_ROOT}/infra/scripts/_helpers.sh" >/dev/null 2>&1 || exit 1
-    stack_compose up -d --no-build --remove-orphans
+    # The panel folder was replaced: a container that is not recreated keeps the deleted one
+    # (same image + same .env → plain `up -d` leaves it running the newer version).
+    stack_compose up -d --no-build --no-deps --force-recreate dpanel || true
+    stack_compose up -d --no-build --remove-orphans || exit 1
+    # Single-file mounts keep the replaced file until a restart.
+    stack_compose restart phpmyadmin || true
   ' >> "${INSTALL_LOG}" 2>&1
 }
 log "Starting the previous containers…"
@@ -142,6 +166,15 @@ if docker exec "${PROJECT}-nginx" nginx -t >> "${INSTALL_LOG}" 2>&1; then
 else
   FAILED=1
   log "WARNING: nginx -t failed after restore — see ${INSTALL_LOG}"
+fi
+
+# Kept vhosts were written by the newer version: write them again with the restored scripts.
+if [[ "${KEEP_SITES}" == 1 ]]; then
+  log "Rewriting nginx vhosts…"
+  regenerate_vhosts() {
+    STACK_ROOT="${STACK_ROOT}" bash "${STACK_ROOT}/infra/scripts/nginx-reload.sh" >> "${INSTALL_LOG}" 2>&1
+  }
+  step "nginx-reload" regenerate_vhosts
 fi
 
 # 7. Panel must answer again.

@@ -90,6 +90,8 @@ dpanel update-check     # installed vs latest on GitHub
 sudo dpanel update      # pull, rebuild, nginx-reload, health --fix (one command)
 ```
 
+If a snapshot of the previous version exists, **Dashboard → Rollback** (or `sudo dpanel update-rollback`) restores it. Sites, API keys and env groups stay as they are now.
+
 Keeps `.env`, `data/`, `apps/` (sites), `logs/`, `compose.d/`. Log: `/var/log/dpanel-update.log`.
 
 | Command | Purpose |

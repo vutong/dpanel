@@ -190,6 +190,10 @@
             spellcheck="false"
           />
           <p class="hint">{{ API_HINT }}</p>
+          <p class="hint">
+            How to create it in Cloudflare: API Tokens → Create Token → Start from scratch → Start with an Account policy →
+            choose the account → search "tunnel" → Cloudflare Tunnel → Edit.
+          </p>
         </div>
         <p v-if="ruleError" class="alert alert-error">{{ ruleError }}</p>
         <div class="modal-actions">

@@ -135,8 +135,10 @@ export function siteOpLogPath(domain: string, op: Exclude<SiteLogKind, 'containe
   return join(base, `site-${op}-${slug}.log`)
 }
 
+export type SystemOp = 'update' | 'rollback'
+
 export type SystemUpdateStatus = {
-  op?: 'update'
+  op?: SystemOp
   status: 'none' | 'running' | 'ok' | 'error'
   message?: string
   updatedAt?: string
@@ -194,18 +196,33 @@ export async function isSystemUpdateProcessAlive(): Promise<boolean> {
     bashAliveCheck(
       [
         "pgrep -af 'panel-update\\.sh' >/dev/null 2>&1",
-        "|| pgrep -af 'panel-update-host' >/dev/null 2>&1",
+        "|| pgrep -af 'panel-rollback\\.sh' >/dev/null 2>&1",
         "|| pgrep -af 'infra/scripts/update\\.sh' >/dev/null 2>&1",
-        "|| docker ps --format '{{.Command}}' 2>/dev/null | grep -q 'panel-update-host'"
+        // The host runner is a container; `.sh` escaped so pgrep never matches this check itself.
+        "|| docker ps --no-trunc --format '{{.Command}}' 2>/dev/null | grep -qE 'panel-(update|rollback)-host'"
       ].join(' ')
     )
   )
 }
 
+/** The update / rollback in progress (status file says running and its process is alive). */
+export async function runningSystemOp(): Promise<SystemOp | null> {
+  try {
+    const s = JSON.parse(await readFile(systemUpdateStatusPath(), 'utf8')) as SystemUpdateStatus
+    if (s.status !== 'running') return null
+    const freshMs = Date.now() - Date.parse(s.updatedAt || '')
+    // Just started: the process may not be visible yet.
+    if (freshMs < 10_000 || (await isSystemUpdateProcessAlive())) return s.op || 'update'
+  } catch {
+    /* no status file */
+  }
+  return null
+}
+
 /**
  * Force-restart a UI-triggered dpanel update: kill any in-flight job, drop lock, clear log.
  */
-export function beginSystemUpdate(message: string): void {
+export function beginSystemUpdate(message: string, op: SystemOp = 'update'): void {
   spawnSync(
     'bash',
     [
@@ -241,13 +258,14 @@ export function beginSystemUpdate(message: string): void {
   const logPath = systemUpdateLogPath()
   mkdirSync(dirname(logPath), { recursive: true })
   writeFileSync(logPath, '', 'utf8')
-  writeSystemUpdateStatus('running', message)
+  writeSystemUpdateStatus('running', message, op)
   void setCacheOpRunning(true)
 }
 
 export function writeSystemUpdateStatus(
   status: 'running' | 'ok' | 'error',
-  message = ''
+  message = '',
+  op: SystemOp = 'update'
 ): void {
   const dir = join(stackRoot(), 'data', 'panel')
   mkdirSync(dir, { recursive: true })
@@ -256,7 +274,7 @@ export function writeSystemUpdateStatus(
     path,
     JSON.stringify(
       {
-        op: 'update',
+        op,
         status,
         message,
         updatedAt: new Date().toISOString()
@@ -361,10 +379,11 @@ export function clearStuckJobs(): ClearStuckJobsResult {
         "pkill -9 -f 'site-create\\.sh' 2>/dev/null || true",
         "pkill -9 -f 'infra/scripts/panel-update\\.sh' 2>/dev/null || true",
         "pkill -9 -f 'infra/scripts/panel-update-host\\.sh' 2>/dev/null || true",
+        "pkill -9 -f 'infra/scripts/panel-rollback\\.sh' 2>/dev/null || true",
         "pkill -9 -f 'infra/scripts/update\\.sh' 2>/dev/null || true",
         `for id in $(docker ps -q 2>/dev/null); do
            cmd=$(docker inspect -f '{{json .Config.Cmd}}' "$id" 2>/dev/null || true)
-           echo "$cmd" | grep -q 'panel-update-host' && docker kill "$id" 2>/dev/null || true
+           echo "$cmd" | grep -qE 'panel-(update|rollback)-host' && docker kill "$id" 2>/dev/null || true
          done`,
         'sleep 0.2'
       ].join('; ')
@@ -392,9 +411,9 @@ export function clearStuckJobs(): ClearStuckJobsResult {
   try {
     const path = systemUpdateStatusPath()
     if (existsSync(path)) {
-      const raw = JSON.parse(readFileSync(path, 'utf8')) as { status?: string }
+      const raw = JSON.parse(readFileSync(path, 'utf8')) as { op?: SystemOp; status?: string }
       if (raw.status === 'running') {
-        writeSystemUpdateStatus('error', 'Cleared stuck update (Clean Job)')
+        writeSystemUpdateStatus('error', `Cleared stuck ${raw.op || 'update'} (Clean Job)`, raw.op)
         clearedSystemUpdateStatus = true
       }
     }

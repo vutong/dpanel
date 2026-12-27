@@ -303,7 +303,7 @@ from datetime import datetime, timezone
 
 path = os.environ["STATUS_PATH"]
 data = {
-    "op": "update",
+    "op": os.environ.get("SYSTEM_OP") or "update",
     "status": os.environ["STATUS"],
     "message": os.environ.get("MSG") or "",
     "updatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

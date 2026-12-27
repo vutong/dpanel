@@ -77,6 +77,16 @@
         {{ cleanBusy ? 'Cleaning…' : 'Clean Job' }}
       </button>
       <button
+        v-if="snapshotCount > 0"
+        type="button"
+        class="btn btn-ghost btn-sm"
+        :disabled="updateBusy || cleanBusy || rebooting"
+        @click="rollbackOpen = true"
+      >
+        <AppIcon name="rotate-ccw" :size="14" />
+        Rollback
+      </button>
+      <button
         type="button"
         class="btn btn-ghost btn-sm update-btn"
         :disabled="updateBusy || cleanBusy"
@@ -96,8 +106,16 @@
       </button>
     </footer>
 
+    <SnapshotRollbackModal
+      :open="rollbackOpen"
+      @close="rollbackOpen = false"
+      @changed="snapshotCount = $event"
+      @started="onRollbackStarted"
+    />
+
     <DpanelUpdateStreamModal
       :open="updateOpen"
+      :op="systemOp"
       @close="onUpdateStreamClose"
       @done="onUpdateDone"
     />
@@ -129,6 +147,9 @@ const REBOOT_WAIT_KEY = 'dpanel-reboot-waiting'
 const rebooting = ref(false)
 const updateOpen = ref(false)
 const updateBusy = ref(false)
+const systemOp = ref<'update' | 'rollback'>('update')
+const rollbackOpen = ref(false)
+const snapshotCount = ref(0)
 const cleanBusy = ref(false)
 const { msg, ok, alertKey, clearAlert, showAlert } = usePageAlert()
 
@@ -223,6 +244,7 @@ async function onUpdateClick() {
   clearAlert()
   try {
     await $fetch('/api/system/update', { method: 'POST' })
+    systemOp.value = 'update'
     updateOpen.value = true
   } catch (e: unknown) {
     const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
@@ -230,6 +252,22 @@ async function onUpdateClick() {
   } finally {
     updateBusy.value = false
   }
+}
+
+async function loadSnapshotCount() {
+  try {
+    const res = await $fetch<{ count: number }>('/api/system/update/snapshots', { query: { count: 1 } })
+    snapshotCount.value = res.count
+  } catch {
+    /* button stays as it was */
+  }
+}
+
+function onRollbackStarted() {
+  rollbackOpen.value = false
+  clearAlert()
+  systemOp.value = 'rollback'
+  updateOpen.value = true
 }
 
 function onUpdateStreamClose() {
@@ -240,6 +278,7 @@ function onUpdateDone(payload: { ok: boolean; message: string }) {
   updateBusy.value = false
   if (payload.ok) updateOpen.value = false
   showAlert(payload.message, payload.ok)
+  void loadSnapshotCount()
 }
 
 function onRebootClick() {
@@ -262,9 +301,11 @@ onMounted(() => {
     startRebootWatch()
   }
   if (!isAdmin.value) return
-  void $fetch<{ status?: string }>('/api/system/update/operation')
+  void loadSnapshotCount()
+  void $fetch<{ op?: string; status?: string }>('/api/system/update/operation')
     .then((s) => {
       if (s.status === 'running') {
+        systemOp.value = s.op === 'rollback' ? 'rollback' : 'update'
         updateBusy.value = true
         updateOpen.value = true
       }

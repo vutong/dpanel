@@ -19,7 +19,7 @@ DPANEL_REPO="${DPANEL_REPO:-https://github.com/vutong/dpanel.git}"
 DPANEL_BRANCH="${DPANEL_BRANCH:-main}"
 RAW_REPO_BASE="${DPANEL_RAW_BASE:-https://raw.githubusercontent.com/vutong/dpanel}"
 BACKUP_ROOT="${STACK_ROOT}/data/update-backups"
-KEEP_BACKUPS=1
+KEEP_BACKUPS=3
 
 CHECK_ONLY=0
 SKIP_BUILD=0

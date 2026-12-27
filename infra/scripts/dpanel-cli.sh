@@ -130,6 +130,12 @@ case "${CMD}" in
       exit 1
     fi
     echo "[dpanel] Restoring the stack from snapshot $(basename "${snap}")…" >&2
+    # Keeps sites / keys / secrets created after the snapshot. The installed script is used when
+    # present: the copy in an older snapshot may not know DPANEL_ROLLBACK_KEEP_SITES.
+    export DPANEL_ROLLBACK_KEEP_SITES=1
+    if [[ -f "${STACK_ROOT}/infra/scripts/update-rollback.sh" ]]; then
+      exec bash "${STACK_ROOT}/infra/scripts/update-rollback.sh" "${snap}"
+    fi
     exec bash "${snap}/rollback.sh" "${snap}"
     ;;
   update-check|update-check-only)

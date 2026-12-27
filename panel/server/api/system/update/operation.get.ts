@@ -60,10 +60,12 @@ export default defineEventHandler(async (event) => {
     /* ignore */
   }
   const message =
-    'Update was interrupted or stuck (no process running). Click Update Dpanel to try again.'
-  writeSystemUpdateStatus('error', message)
+    status.op === 'rollback'
+      ? 'Rollback was interrupted or stuck (no process running). Click Rollback to try again.'
+      : 'Update was interrupted or stuck (no process running). Click Update Dpanel to try again.'
+  writeSystemUpdateStatus('error', message, status.op)
   const result = {
-    op: 'update' as const,
+    op: status.op || ('update' as const),
     status: 'error' as const,
     message,
     updatedAt: new Date().toISOString()

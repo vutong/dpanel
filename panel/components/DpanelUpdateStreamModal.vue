@@ -3,8 +3,8 @@
     <div class="stream-modal" role="dialog" :aria-labelledby="titleId">
       <header class="stream-header">
         <div>
-          <h2 :id="titleId">Update Dpanel</h2>
-          <p class="stream-sub">sudo dpanel update</p>
+          <h2 :id="titleId">{{ isRollback ? 'Rollback Dpanel' : 'Update Dpanel' }}</h2>
+          <p class="stream-sub">{{ command }}</p>
         </div>
         <div class="stream-header-actions">
           <span class="stream-badge" :class="badgeClass">{{ statusLabel }}</span>
@@ -21,10 +21,10 @@
 
       <p v-if="statusMessage" class="stream-status-msg">{{ statusMessage }}</p>
       <p v-if="phase === 'error'" class="stream-status-msg stream-status-msg--err">
-        Update failed — review the log below, then close when done.
+        {{ isRollback ? 'Rollback' : 'Update' }} failed — review the log below, then close when done.
       </p>
       <p v-if="phase === 'ok'" class="stream-status-msg stream-status-msg--ok">
-        Update finished. The panel may have restarted briefly — refresh if something looks stale.
+        {{ isRollback ? 'Rollback' : 'Update' }} finished. The panel may have restarted briefly — refresh if something looks stale.
       </p>
 
       <div ref="logViewport" class="stream-log">
@@ -71,7 +71,11 @@ type SystemUpdateStatus = {
 
 const props = defineProps<{
   open: boolean
+  op?: 'update' | 'rollback'
 }>()
+
+const isRollback = computed(() => props.op === 'rollback')
+const command = computed(() => (isRollback.value ? 'sudo dpanel update-rollback' : 'sudo dpanel update'))
 
 const emit = defineEmits<{
   close: []
@@ -105,7 +109,7 @@ const badgeClass = computed(() => ({
 
 const waitingHint = computed(() =>
   phase.value === 'running'
-    ? 'Waiting for log output… (same stream as sudo dpanel update)'
+    ? `Waiting for log output… (same stream as ${command.value})`
     : ''
 )
 
@@ -161,7 +165,7 @@ async function fetchStatus() {
   stopTimers()
   await fetchLogChunk()
   const msg =
-    s.message || (s.status === 'ok' ? 'Update complete' : 'Update failed')
+    s.message || `${isRollback.value ? 'Rollback' : 'Update'} ${s.status === 'ok' ? 'complete' : 'failed'}`
   emit('done', { ok: s.status === 'ok', message: msg })
 }
 
@@ -180,7 +184,7 @@ function startStreaming() {
   sawRunningForStream = false
   logText.value = ''
   logOffset.value = 0
-  statusMessage.value = 'Starting dpanel update…'
+  statusMessage.value = isRollback.value ? 'Starting rollback…' : 'Starting dpanel update…'
   phase.value = 'running'
 
   void fetchLogChunk()
