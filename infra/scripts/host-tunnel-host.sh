@@ -14,6 +14,11 @@
 #   host-tunnel-host.sh restart <uuid>
 #   host-tunnel-host.sh remove <uuid>
 #   host-tunnel-host.sh logs <uuid>
+#   host-tunnel-host.sh set-api <uuid>     Cloudflare API token from tunnel-tmp/<uuid>.api: point the
+#                                          catch-all to nginx, keep the token for later updates
+#   host-tunnel-host.sh remove-api <uuid>  forget the API token
+#   host-tunnel-host.sh fix-catchall       check the catch-all of every tunnel; plain text (update.sh)
+#   host-tunnel-host.sh repair-units       bring units written by older versions up to date (update.sh)
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
@@ -22,6 +27,8 @@ ID="${2:-}"
 ETC_DIR="/etc/cloudflared/dpanel"
 UNIT_PREFIX="dpanel-tunnel-"
 TMP_DIR="${STACK_ROOT}/data/panel/tunnel-tmp"
+CATCHALL_PY="${STACK_ROOT}/infra/scripts/lib/tunnel_catchall.py"
+CATCHALL_TARGET="http://127.0.0.1:80"
 
 json_str() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
 fail() {
@@ -61,14 +68,39 @@ install_cloudflared() {
   [[ -n "$(cf_bin)" ]]
 }
 
-unit_state() { systemctl is-active "$(unit_name "$1")" 2>/dev/null || true; }
+# systemd state, except that a unit still "activating" counts as active once the current run has
+# registered a connection with Cloudflare (systemd only leaves activating on cloudflared's READY).
+unit_state() {
+  local unit state inv
+  unit="$(unit_name "$1")"
+  state="$(systemctl is-active "${unit}" 2>/dev/null || true)"
+  if [[ "${state}" == activating && "$(systemctl show -p SubState --value "${unit}" 2>/dev/null || true)" == start ]]; then
+    inv="$(systemctl show -p InvocationID --value "${unit}" 2>/dev/null || true)"
+    # No grep -q: closing the pipe early would fail journalctl under pipefail.
+    if [[ -n "${inv}" ]] && journalctl "_SYSTEMD_INVOCATION_ID=${inv}" --no-pager -o cat 2>/dev/null \
+      | grep 'Registered tunnel connection' >/dev/null; then
+      state=active
+    fi
+  fi
+  echo "${state}"
+}
 
 journal_tail() {
   journalctl -u "$(unit_name "$1")" -n "${2:-40}" --no-pager -o cat 2>/dev/null || true
 }
 
+# Catch-all the running cloudflared received from Cloudflare (it logs every configuration).
+# Empty = unknown (not connected yet, or the log line was rotated away).
+catchall_service() {
+  local inv
+  inv="$(systemctl show -p InvocationID --value "$(unit_name "$1")" 2>/dev/null || true)"
+  [[ -n "${inv}" ]] || return 0
+  { journalctl "_SYSTEMD_INVOCATION_ID=${inv}" -r -n 1 -g 'Updated to new configuration' --no-pager -o cat 2>/dev/null || true; } \
+    | python3 "${CATCHALL_PY}" from-log 2>/dev/null || true
+}
+
 status_json() {
-  local bin ver legacy units=() f id state enabled
+  local bin ver legacy units=() f id state enabled catchall
   bin="$(cf_bin)"
   ver=""
   [[ -n "${bin}" ]] && ver="$("${bin}" --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
@@ -80,7 +112,8 @@ status_json() {
       valid_id "${id}" || continue
       state="$(unit_state "${id}")"
       enabled="$(systemctl is-enabled "$(unit_name "${id}")" 2>/dev/null || true)"
-      units+=("{\"id\":\"${id}\",\"state\":\"${state:-unknown}\",\"enabled\":$([[ "${enabled}" == enabled ]] && echo true || echo false)}")
+      catchall="$(catchall_service "${id}" | tr -d '\n' | json_str)"
+      units+=("{\"id\":\"${id}\",\"state\":\"${state:-unknown}\",\"enabled\":$([[ "${enabled}" == enabled ]] && echo true || echo false),\"catchAll\":${catchall},\"apiToken\":$([[ -f "${ETC_DIR}/${id}.api" ]] && echo true || echo false)}")
     done
   fi
   local joined=""
@@ -88,7 +121,7 @@ status_json() {
   echo "{\"ok\":true,\"installed\":$([[ -n "${bin}" ]] && echo true || echo false),\"version\":\"${ver}\",\"legacyService\":\"${legacy:-inactive}\",\"units\":[${joined}]}"
 }
 
-# Wait until systemd reports active (Type=notify → active means connected to Cloudflare).
+# Wait until the tunnel is connected to Cloudflare (see unit_state).
 wait_active() {
   local id="$1" i state
   for i in $(seq 1 20); do
@@ -124,7 +157,8 @@ EnvironmentFile=${ETC_DIR}/${id}.env
 ExecStart=${bin} --no-autoupdate tunnel run
 Restart=on-failure
 RestartSec=5s
-TimeoutStartSec=30
+# No start limit: with UDP 7844 blocked, cloudflared needs over 30 s to fall back from QUIC to HTTP/2.
+TimeoutStartSec=infinity
 
 [Install]
 WantedBy=multi-user.target
@@ -145,7 +179,7 @@ do_remove() {
   local id="$1" unit
   unit="$(unit_name "${id}")"
   systemctl disable --now "${unit}" >/dev/null 2>&1 || true
-  rm -f "/etc/systemd/system/${unit}" "${ETC_DIR}/${id}.env"
+  rm -f "/etc/systemd/system/${unit}" "${ETC_DIR}/${id}.env" "${ETC_DIR}/${id}.api"
   systemctl daemon-reload
   systemctl reset-failed "${unit}" >/dev/null 2>&1 || true
   echo "{\"ok\":true,\"id\":\"${id}\"}"
@@ -159,18 +193,97 @@ do_restart() {
   echo "{\"ok\":true,\"id\":\"${id}\",\"state\":\"$(unit_state "${id}")\"}"
 }
 
+# The API token is kept only when it works, so an old working token is never replaced by a bad one.
+do_set_api() {
+  local id="$1" tokfile="${TMP_DIR}/$1.api" token new out i
+  [[ -f "${tokfile}" ]] || fail "Token file missing"
+  token="$(tr -d '[:space:]' < "${tokfile}")"
+  rm -f "${tokfile}"
+  [[ "${token}" =~ ^[A-Za-z0-9_-]{30,256}$ ]] || fail "Invalid Cloudflare API token"
+  [[ -f "${ETC_DIR}/${id}.env" ]] || fail "Tunnel is not installed on this server"
+  new="${ETC_DIR}/${id}.api.new"
+  (umask 077; printf '%s\n' "${token}" > "${new}")
+  if ! out="$(python3 "${CATCHALL_PY}" ensure "${id}" "${ETC_DIR}/${id}.env" "${new}")"; then
+    rm -f "${new}"
+    [[ "${out}" == "{"* ]] || fail "Could not check the catch-all rule"
+    echo "${out}"
+    exit 1
+  fi
+  mv -f "${new}" "${ETC_DIR}/${id}.api"
+  # Cloudflare pushes the change to cloudflared within seconds: wait so the panel shows it.
+  if [[ "$(unit_state "${id}")" == active ]]; then
+    for i in $(seq 1 8); do
+      [[ "$(catchall_service "${id}")" == "${CATCHALL_TARGET}" ]] && break
+      sleep 1
+    done
+  fi
+  echo "${out}"
+}
+
+do_remove_api() {
+  rm -f "${ETC_DIR}/$1.api"
+  echo "{\"ok\":true,\"id\":\"$1\"}"
+}
+
+# One plain line per tunnel that was changed or needs attention.
+do_fix_catchall() {
+  local f id out service
+  for f in "${ETC_DIR}"/*.env; do
+    [[ -f "${f}" ]] || continue
+    id="$(basename "${f}" .env)"
+    valid_id "${id}" || continue
+    if [[ -f "${ETC_DIR}/${id}.api" ]]; then
+      out="$(python3 "${CATCHALL_PY}" ensure "${id}" "${f}" "${ETC_DIR}/${id}.api" || true)"
+      printf '%s' "${out}" | python3 -c '
+import json, sys
+tid, target = sys.argv[1:]
+try:
+    r = json.load(sys.stdin)
+except ValueError:
+    r = {"error": "unexpected answer"}
+if not r.get("ok"):
+    print("Warning: tunnel %s: catch-all rule not checked: %s" % (tid, r.get("error")))
+elif r.get("changed"):
+    print("Tunnel %s: catch-all rule changed from %s to %s" % (tid, r.get("previous"), target))
+' "${id}" "${CATCHALL_TARGET}" || true
+    else
+      service="$(catchall_service "${id}")"
+      if [[ -n "${service}" && "${service}" != "${CATCHALL_TARGET}" ]]; then
+        echo "Warning: tunnel ${id}: catch-all rule is ${service}, not ${CATCHALL_TARGET}. Add a Cloudflare API token in Settings → Tunnels to fix it."
+      fi
+    fi
+  done
+}
+
+# Units from older versions had TimeoutStartSec=30: systemd killed cloudflared before the HTTP/2
+# fallback, so it stayed in "Connecting" forever. Running tunnels are not restarted.
+do_repair_units() {
+  local f changed=0
+  for f in /etc/systemd/system/"${UNIT_PREFIX}"*.service; do
+    [[ -f "${f}" ]] && grep -q '^TimeoutStartSec=30$' "${f}" || continue
+    sed -i 's/^TimeoutStartSec=30$/TimeoutStartSec=infinity/' "${f}"
+    changed=1
+  done
+  if [[ "${changed}" -eq 1 ]]; then systemctl daemon-reload; fi
+  echo '{"ok":true}'
+}
+
 case "${ACTION}" in
   install)
     install_cloudflared || fail "Could not install cloudflared"
     status_json
     ;;
   status) status_json ;;
-  add|remove|restart|logs)
+  repair-units) do_repair_units ;;
+  fix-catchall) do_fix_catchall ;;
+  add|remove|restart|logs|set-api|remove-api)
     valid_id "${ID}" || fail "Invalid tunnel id"
     case "${ACTION}" in
       add) do_add "${ID}" ;;
       remove) do_remove "${ID}" ;;
       restart) do_restart "${ID}" ;;
+      set-api) do_set_api "${ID}" ;;
+      remove-api) do_remove_api "${ID}" ;;
       logs) echo "{\"ok\":true,\"log\":$(journal_tail "${ID}" 200 | json_str)}" ;;
     esac
     ;;

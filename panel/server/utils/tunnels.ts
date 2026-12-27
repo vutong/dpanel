@@ -2,11 +2,12 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readRegistryJson, writeRegistryAtomic } from './cache-store'
 import { parseScriptJson, runScript, stackRoot } from './stack'
-import { extractTunnelToken, isTunnelId, parseTunnelToken } from './tunnel-token'
+import { extractTunnelToken, isTunnelId, parseCloudflareApiToken, parseTunnelToken } from './tunnel-token'
 
 /**
  * Cloudflare Tunnels (Settings → Tunnels). The token stays on the host only
  * (/etc/cloudflared/dpanel/<id>.env, root 0600); the panel registry keeps metadata.
+ * The optional Cloudflare API token (catch-all rule) sits next to it as <id>.api, same rules.
  * Each tunnel = systemd unit dpanel-tunnel-<tunnelId>.service (host-tunnel-host.sh).
  */
 export type TunnelRecord = {
@@ -19,7 +20,15 @@ export type TunnelRecord = {
   createdAt: string
 }
 
-export type TunnelHostUnit = { id: string; state: string; enabled: boolean }
+export type TunnelHostUnit = {
+  id: string
+  state: string
+  enabled: boolean
+  /** Service of the catch-all rule cloudflared runs with; empty = unknown. */
+  catchAll?: string
+  /** A Cloudflare API token is stored for this tunnel. */
+  apiToken?: boolean
+}
 
 export type TunnelHostStatus = {
   ok: boolean
@@ -75,31 +84,65 @@ async function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function addTunnel(input: { email: string; token: string }) {
+/** Put a secret where host-tunnel-host.sh picks it up, run `fn`, then make sure it is gone. */
+async function withTmpSecret<T>(name: string, secret: string, fn: () => Promise<T>): Promise<T> {
+  const dir = tokenTmpDir()
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await chmod(dir, 0o700).catch(() => {})
+  const file = join(dir, name)
+  try {
+    await writeFile(file, `${secret}\n`, { mode: 0o600 })
+    return await fn()
+  } finally {
+    await rm(file, { force: true })
+  }
+}
+
+async function applyApiToken(id: string, apiToken: string): Promise<{ changed: boolean; previous: string }> {
+  return withTmpSecret(`${id}.api`, apiToken, () =>
+    hostTunnel<{ changed: boolean; previous: string }>(['set-api', id], 120_000)
+  )
+}
+
+/** Point the catch-all rule to nginx and keep the API token for `dpanel update`. */
+export async function setTunnelApiToken(id: string, input: string) {
+  if (!isTunnelId(id)) throw new Error('Invalid tunnel id')
+  const apiToken = parseCloudflareApiToken(input)
+  return exclusive(() => applyApiToken(id, apiToken))
+}
+
+export async function removeTunnelApiToken(id: string): Promise<void> {
+  if (!isTunnelId(id)) throw new Error('Invalid tunnel id')
+  await exclusive(() => hostTunnel(['remove-api', id]))
+}
+
+export async function addTunnel(input: { email: string; token: string; apiToken?: string }) {
   const email = String(input.email || '').trim().toLowerCase()
   if (!EMAIL_RE.test(email) || email.length > 200) throw new Error('Enter the Cloudflare account e-mail')
   const token = extractTunnelToken(input.token)
   const { accountTag, tunnelId } = parseTunnelToken(token)
+  const apiToken = String(input.apiToken || '').trim() ? parseCloudflareApiToken(String(input.apiToken)) : ''
 
   return exclusive(async () => {
     const records = await listTunnelRecords()
     if (records.some((r) => r.id === tunnelId)) {
       throw new Error('This tunnel is already connected')
     }
-    const dir = tokenTmpDir()
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    await chmod(dir, 0o700).catch(() => {})
-    const file = join(dir, `${tunnelId}.token`)
-    await writeFile(file, `${token}\n`, { mode: 0o600 })
-    let result: { id: string; state: string; log?: string }
-    try {
-      result = await hostTunnel<{ id: string; state: string; log?: string }>(['add', tunnelId], 300_000)
-    } finally {
-      await rm(file, { force: true })
-    }
+    const result = await withTmpSecret(`${tunnelId}.token`, token, () =>
+      hostTunnel<{ id: string; state: string; log?: string }>(['add', tunnelId], 300_000)
+    )
     const record: TunnelRecord = { id: tunnelId, email, accountTag, createdAt: new Date().toISOString() }
     await writeTunnelRecords([...records, record])
-    return { tunnel: record, state: result.state, log: result.log || '' }
+    // The tunnel itself works without this: report a bad API token, do not undo the tunnel.
+    let catchAllError = ''
+    if (apiToken) {
+      try {
+        await applyApiToken(tunnelId, apiToken)
+      } catch (e: unknown) {
+        catchAllError = e instanceof Error ? e.message : 'Could not set the catch-all rule'
+      }
+    }
+    return { tunnel: record, state: result.state, log: result.log || '', catchAllError }
   })
 }
 

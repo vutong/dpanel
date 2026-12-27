@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractTunnelToken, parseTunnelToken } from '../server/utils/tunnel-token'
+import { extractTunnelToken, parseCloudflareApiToken, parseTunnelToken } from '../server/utils/tunnel-token'
 
 const ACCOUNT = '0123456789abcdef0123456789abcdef'
 const TUNNEL = '11111111-2222-4333-8444-555555555555'
@@ -13,6 +13,15 @@ describe('tunnel token', () => {
   it('extracts the token from the cloudflared command line', () => {
     expect(extractTunnelToken(`sudo cloudflared service install ${token}`)).toBe(token)
     expect(extractTunnelToken(`  ${token}\n`)).toBe(token)
+  })
+
+  it('accepts Cloudflare API tokens, not tunnel tokens or the global key', () => {
+    const api = 'aB3_'.repeat(10)
+    expect(parseCloudflareApiToken(` ${api}\n`)).toBe(api)
+    expect(parseCloudflareApiToken(`cfut_${api}12345678`)).toBe(`cfut_${api}12345678`)
+    expect(() => parseCloudflareApiToken(token)).toThrow(/tunnel token/)
+    expect(() => parseCloudflareApiToken('a1'.repeat(18) + 'b')).toThrow(/Global API Key/)
+    expect(() => parseCloudflareApiToken('short')).toThrow()
   })
 
   it('rejects garbage and tokens without a secret', () => {

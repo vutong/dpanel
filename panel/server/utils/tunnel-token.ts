@@ -15,6 +15,17 @@ export function extractTunnelToken(input: string): string {
   return parts[parts.length - 1] || ''
 }
 
+/** Cloudflare API token (`cfut_…` / `cfat_…`, or 40 characters without a prefix). */
+export function parseCloudflareApiToken(input: string): string {
+  const token = String(input || '').trim().replace(/^Bearer\s+/i, '')
+  if (token.startsWith('eyJ')) throw new Error('This is a tunnel token, not a Cloudflare API token')
+  if (/^cfk_/.test(token) || /^[0-9a-f]{37}$/.test(token)) {
+    throw new Error('This is the Global API Key. Create an API token instead')
+  }
+  if (!/^[A-Za-z0-9_-]{30,256}$/.test(token)) throw new Error('Invalid Cloudflare API token')
+  return token
+}
+
 /** Token = base64 JSON { a: account tag, t: tunnel UUID, s: secret }. */
 export function parseTunnelToken(token: string): { accountTag: string; tunnelId: string } {
   if (!/^[A-Za-z0-9+/=_-]{40,4096}$/.test(token)) {

@@ -13,6 +13,8 @@
       <code>cloudflared service install …</code> line). Route each public hostname to <code>http://127.0.0.1:80</code> (HTTP, not HTTPS — Cloudflare handles SSL);
       the hostname must match a website domain in dpanel.
       You can connect several tunnels, even from different Cloudflare accounts.
+      With a catch-all rule to the same address, a new website only needs a proxied CNAME record to
+      <code>&lt;tunnel-id&gt;.cfargotunnel.com</code>; add a Cloudflare API token and dpanel sets the rule for you.
     </p>
 
     <!-- cloudflared on the host -->
@@ -39,6 +41,7 @@
       </template>
     </div>
     <p v-if="pageError" class="alert alert-error">{{ pageError }}</p>
+    <p v-if="notConnected" class="alert alert-warn">{{ notConnected }}</p>
 
     <div v-if="pending" class="card table-wrap" aria-busy="true">
       <table class="table">
@@ -47,6 +50,7 @@
             <th>Cloudflare account</th>
             <th>Tunnel ID</th>
             <th>Status</th>
+            <th>Catch-all rule</th>
             <th>Added</th>
             <th class="col-actions">Action</th>
           </tr>
@@ -56,6 +60,7 @@
             <td><span class="skeleton skeleton-line" style="width: 60%" /></td>
             <td><span class="skeleton skeleton-line" style="width: 80%" /></td>
             <td><span class="skeleton skeleton-text" style="width: 4rem" /></td>
+            <td><span class="skeleton skeleton-text" style="width: 8rem" /></td>
             <td><span class="skeleton skeleton-text" style="width: 6rem" /></td>
             <td class="col-actions"><span class="skeleton skeleton-text" style="width: 5rem; margin-left: auto" /></td>
           </tr>
@@ -70,6 +75,7 @@
             <th>Cloudflare account</th>
             <th>Tunnel ID</th>
             <th>Status</th>
+            <th>Catch-all rule</th>
             <th>Added</th>
             <th class="col-actions">Action</th>
           </tr>
@@ -86,10 +92,23 @@
                 {{ stateLabel(row.state) }}
               </span>
             </td>
+            <td>
+              <span v-if="row.catchAll" class="pill" :class="row.catchAll === CATCH_ALL ? 'pill-ok' : 'pill-warn'">
+                {{ row.catchAll }}
+              </span>
+              <span v-else class="meta">Unknown</span>
+              <div class="meta">{{ row.apiToken ? 'API token saved' : 'No API token' }}</div>
+            </td>
             <td class="meta">{{ formatDate(row.createdAt) }}</td>
             <td class="col-actions">
               <div class="actions">
                 <IconButton icon="file" title="Logs" @click="openLogs(row)" />
+                <IconButton
+                  icon="key"
+                  title="Catch-all rule"
+                  :disabled="busyId === row.id || row.state === 'missing'"
+                  @click="openApi(row)"
+                />
                 <IconButton icon="refresh" title="Restart" :disabled="busyId === row.id" @click="restart(row)" />
                 <IconButton
                   icon="trash"
@@ -134,11 +153,55 @@
           />
           <p class="hint">Stored only on the server (root-only file), never shown again.</p>
         </div>
+        <div class="field">
+          <label class="label" for="tunnel-api-token">Cloudflare API token (optional)</label>
+          <input
+            id="tunnel-api-token"
+            v-model="form.apiToken"
+            class="input"
+            type="password"
+            autocomplete="new-password"
+            spellcheck="false"
+          />
+          <p class="hint">{{ API_HINT }}</p>
+        </div>
         <p v-if="createError" class="alert alert-error">{{ createError }}</p>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" :disabled="creating" @click="closeCreate">Cancel</button>
           <button type="button" class="btn btn-primary" :disabled="creating" @click="submitCreate">
             {{ creating ? 'Connecting…' : 'Connect' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Catch-all / API token modal -->
+    <div v-if="apiFor" class="modal-backdrop" @click.self="closeApi">
+      <div class="modal card" role="dialog" aria-labelledby="tunnel-api-title">
+        <h2 id="tunnel-api-title">Catch-all rule</h2>
+        <p class="meta mono">{{ apiFor.id }}</p>
+        <div class="field">
+          <label class="label" for="tunnel-api-edit">
+            {{ apiFor.apiToken ? 'New Cloudflare API token' : 'Cloudflare API token' }}
+          </label>
+          <input
+            id="tunnel-api-edit"
+            v-model="apiToken"
+            class="input"
+            type="password"
+            autocomplete="new-password"
+            spellcheck="false"
+          />
+          <p class="hint">{{ API_HINT }}</p>
+        </div>
+        <p v-if="apiError" class="alert alert-error">{{ apiError }}</p>
+        <div class="modal-actions">
+          <button v-if="apiFor.apiToken" type="button" class="btn btn-danger" :disabled="apiBusy" @click="removeApi">
+            Remove saved token
+          </button>
+          <button type="button" class="btn btn-ghost" :disabled="apiBusy" @click="closeApi">Cancel</button>
+          <button type="button" class="btn btn-primary" :disabled="apiBusy" @click="saveApi">
+            {{ apiBusy ? 'Saving…' : 'Save and set rule' }}
           </button>
         </div>
       </div>
@@ -170,6 +233,8 @@ type TunnelRow = {
   createdAt: string
   state: string
   enabled: boolean
+  catchAll: string
+  apiToken: boolean
 }
 
 type TunnelsResponse = {
@@ -180,17 +245,61 @@ type TunnelsResponse = {
   tunnels: TunnelRow[]
 }
 
+const CATCH_ALL = 'http://127.0.0.1:80'
+const API_HINT =
+  'Sets the catch-all rule to http://127.0.0.1:80 now, and again on every "dpanel update" if it was changed. ' +
+  'Permission: Account → Cloudflare Tunnel → Edit, only for the account of this tunnel. ' +
+  'Stored only on the server (root-only file), never shown again.'
+
 const { data, pending, refresh } = useFetch<TunnelsResponse>('/api/tunnels')
 const tunnels = computed(() => data.value?.tunnels ?? [])
 
 const pageError = ref('')
+
+// A tunnel can need a minute to connect: re-read the state quietly (no skeleton) until it settles.
+const POLL_MS = 4000
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let unmounted = false
+const connecting = computed(() => tunnels.value.some((t) => t.state === 'activating'))
+
+function schedulePoll() {
+  clearTimeout(pollTimer)
+  if (!unmounted && connecting.value) pollTimer = setTimeout(pollState, POLL_MS)
+}
+
+async function pollState() {
+  const before = data.value
+  try {
+    const next = await $fetch<TunnelsResponse>('/api/tunnels')
+    // Skip the answer when a refresh replaced the list meanwhile.
+    if (!unmounted && !pending.value && data.value === before) data.value = next
+  } catch {
+    /* keep the last state, try again */
+  }
+  if (!connecting.value) notConnected.value = ''
+  schedulePoll()
+}
+
+onMounted(() => watch(data, schedulePoll, { immediate: true }))
+onBeforeUnmount(() => {
+  unmounted = true
+  clearTimeout(pollTimer)
+})
+
+/** Shown after Add while the new tunnel is not connected; cleared when it connects. */
+const notConnected = ref('')
 const installing = ref(false)
 const busyId = ref<string | null>(null)
 
 const createOpen = ref(false)
 const creating = ref(false)
 const createError = ref('')
-const form = reactive({ email: '', token: '' })
+const form = reactive({ email: '', token: '', apiToken: '' })
+
+const apiFor = ref<TunnelRow | null>(null)
+const apiToken = ref('')
+const apiError = ref('')
+const apiBusy = ref(false)
 
 const logsFor = ref<TunnelRow | null>(null)
 const logsText = ref('')
@@ -231,6 +340,7 @@ async function installCf() {
 function openCreate() {
   form.email = ''
   form.token = ''
+  form.apiToken = ''
   createError.value = ''
   createOpen.value = true
 }
@@ -239,6 +349,7 @@ function closeCreate() {
   if (creating.value) return
   createOpen.value = false
   form.token = ''
+  form.apiToken = ''
 }
 
 async function submitCreate() {
@@ -249,16 +360,22 @@ async function submitCreate() {
   }
   creating.value = true
   try {
-    const r = await $fetch<{ state: string; log?: string }>('/api/tunnels', {
+    const r = await $fetch<{ state: string; log?: string; catchAllError?: string }>('/api/tunnels', {
       method: 'POST',
-      body: { email: form.email, token: form.token }
+      body: { email: form.email, token: form.token, apiToken: form.apiToken }
     })
     createOpen.value = false
     form.token = ''
-    if (r.state !== 'active') {
-      pageError.value = `Tunnel added but not connected yet (${stateLabel(r.state)}). Check the token and the logs.`
-    } else {
-      pageError.value = ''
+    form.apiToken = ''
+    pageError.value = ''
+    notConnected.value = ''
+    if (r.state === 'activating') {
+      notConnected.value = 'Tunnel added, still connecting. This can take a minute; the status updates by itself. If it does not connect, open Logs.'
+    } else if (r.state !== 'active') {
+      pageError.value = `Tunnel added but not connected (${stateLabel(r.state)}). Check the token and the logs.`
+    }
+    if (r.catchAllError) {
+      pageError.value = `${pageError.value} Catch-all rule not set, API token not saved: ${r.catchAllError}`.trim()
     }
     await refresh()
   } catch (e: unknown) {
@@ -266,6 +383,52 @@ async function submitCreate() {
   } finally {
     creating.value = false
   }
+}
+
+function openApi(row: TunnelRow) {
+  apiFor.value = row
+  apiToken.value = ''
+  apiError.value = ''
+}
+
+function closeApi() {
+  if (apiBusy.value) return
+  apiFor.value = null
+  apiToken.value = ''
+}
+
+async function sendApi(method: 'POST' | 'DELETE') {
+  const row = apiFor.value
+  if (!row) return
+  apiBusy.value = true
+  apiError.value = ''
+  try {
+    await $fetch(`/api/tunnels/${row.id}/api-token`, {
+      method,
+      body: method === 'POST' ? { apiToken: apiToken.value } : undefined
+    })
+    apiFor.value = null
+    apiToken.value = ''
+    pageError.value = ''
+    await refresh()
+  } catch (e: unknown) {
+    apiError.value = errMsg(e, 'Failed to save the API token')
+  } finally {
+    apiBusy.value = false
+  }
+}
+
+async function saveApi() {
+  if (!apiToken.value.trim()) {
+    apiError.value = 'Enter the Cloudflare API token'
+    return
+  }
+  await sendApi('POST')
+}
+
+async function removeApi() {
+  if (!confirm('Remove the saved API token? The catch-all rule stays as it is, but "dpanel update" no longer fixes it.')) return
+  await sendApi('DELETE')
 }
 
 async function restart(row: TunnelRow) {
