@@ -27,8 +27,9 @@ export function dashboardCacheReadEnabled(): boolean {
   return cacheReadEnabled()
 }
 
+/** Must stay above the idle security interval of cache-collector-loop.sh (5 min), or opening the dashboard runs the slow scripts. */
 export function staleFallbackSec(): number {
-  return Number(process.env.DPANEL_CACHE_STALE_FALLBACK_SEC || 180)
+  return Number(process.env.DPANEL_CACHE_STALE_FALLBACK_SEC || 420)
 }
 
 export function attachCacheMeta<T extends Record<string, unknown>>(

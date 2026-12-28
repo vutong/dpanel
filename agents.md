@@ -301,7 +301,8 @@ panel POST                 → ghi meta.json (presence, opRunning, pendingForce)
 |------|----------|---------|
 | `DPANEL_CACHE_READ=0` | (unset=on) | Dashboard security gọi shell trực tiếp thay vì đọc cache |
 | `DPANEL_COLLECTOR=inline-full` | — | Dev: security inline, không cần cache-collector |
-| `DPANEL_CACHE_STALE_FALLBACK_SEC` | 180 | Dashboard security fallback shell khi stale |
+| `DPANEL_CACHE_SECURITY_INTERVAL_IDLE_MS` | 300000 | Chu kỳ kiểm tra Fail2ban/ClamAV khi không ai mở panel (đang mở dashboard: 60 giây) |
+| `DPANEL_CACHE_STALE_FALLBACK_SEC` | 420 | Dashboard security fallback shell khi stale; phải lớn hơn chu kỳ trên |
 | `DPANEL_OP_RUNNING_MAX_MS` | 1800000 | Auto-clear `opRunning` kẹt |
 | `DPANEL_OP_RUNNING_GRACE_MS` | 120000 | Grace trước khi clear opRunning |
 
