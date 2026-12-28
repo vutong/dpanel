@@ -280,7 +280,7 @@ panel POST                 → ghi meta.json (presence, opRunning, pendingForce)
 |------|-------|----------|
 | `data/panel/cache/meta.json` | panel | `sections`, `opRunning`, `pendingForce`, `diskTestActive` |
 | `data/panel/cache/collector-state.json` | collector | `collectorLastRun` |
-| `data/panel/cache/disk-usage.json` | collector | Dung lượng `apps/ data/ logs/ infra/ panel/` (30 phút khi mở dashboard, 6 giờ khi không) |
+| `data/panel/cache/disk-usage.json` | collector | Dung lượng `apps/ data/ logs/ infra/ panel/` (30 phút khi mở dashboard, 6 giờ khi không). `disk-usage.sh` ghi lại file sau **mỗi** thư mục; đo bằng **một** lệnh `du` để hardlink của snapshot không bị tính 2 lần |
 | `data/panel/cache/.collector-heartbeat` | collector | Healthcheck của container |
 | `data/panel/cache/security.json` | collector | Fail2ban + ClamAV summary (dashboard) |
 
@@ -289,6 +289,8 @@ panel POST                 → ghi meta.json (presence, opRunning, pendingForce)
 - Request **không bao giờ** kích hoạt việc đo: chỉ đọc mẫu mới nhất. 1 giây/mẫu khi có người xem, 5 giây khi không; giữ 5 phút lịch sử cho biểu đồ.
 - Không chạy tiến trình con (`docker stats`, `du`, bash, python) trong bộ lấy mẫu. Việc chậm để cho collector.
 - CPU host = chênh lệch `/proc/stat` giữa hai mẫu (không dùng loadavg). CPU container = % của **một** core như `docker stats` (có thể > 100).
+- Phần cứng (`server/utils/hardware.ts`): CPU nhân / luồng, RAM lắp đặt, từng ổ vật lý. "Disk · system volume" là filesystem chứa `/opt/stack`, **không** phải cả ổ (LVM có thể còn chỗ chưa cấp).
+- Tên container trên dashboard là **tên hiển thị** (`server/utils/container-label.ts`: `shop.com · app`, `Control panel (dpanel)`…); tên Docker giữ nguyên, hiện ở dòng nhỏ bên dưới. Thêm service vào `compose.yml` thì thêm nhãn ở đó.
 - Cần mount `/sys/fs/cgroup:/host/cgroup:ro` ở service `dpanel`; thiếu thì CPU/RAM container hiện "—".
 - Stream lọc container theo quyền (`stats-scope.ts`), kiểm tra lại session mỗi 10 giây, tự đóng sau 10 phút (trình duyệt nối lại).
 - Job của collector chạy nền song song; khóa ở `data/panel/cache/.collector.lock/<job>`, dọn khi container khởi động.

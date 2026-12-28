@@ -109,7 +109,9 @@ services:
       dockerfile: Dockerfile
     container_name: ${COMPOSE_PROJECT_NAME:-dpanel}-cache-collector
     restart: unless-stopped
-    cpus: 0.5
+    # May use a full core when the server is idle, but gives way to every other container.
+    cpus: 1.0
+    cpu_shares: 128
     mem_limit: 384m
     logging:
       driver: json-file

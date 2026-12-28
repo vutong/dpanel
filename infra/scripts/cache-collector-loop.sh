@@ -234,13 +234,13 @@ run_disk_usage_job() {
   log "disk-usage job start"
   # Marked before the scan: a scan that fails is retried at the next interval, not every tick.
   touch_collector_run disk-usage
-  local json_line
-  json_line="$(last_json_line "$(nice -n 19 ionice -c 3 bash "${SCRIPT_DIR}/disk-usage.sh" 2>/dev/null || true)")"
-  if [[ -n "$json_line" ]]; then
-    write_cache_json disk-usage.json "$json_line" 21600
+  # Lowest best-effort I/O priority, not "idle": idle can wait forever on a busy disk.
+  local prio=(nice -n 19)
+  command -v ionice >/dev/null 2>&1 && prio+=(ionice -c 2 -n 7)
+  if "${prio[@]}" bash "${SCRIPT_DIR}/disk-usage.sh"; then
     log "disk-usage job ok"
   else
-    log "disk-usage job failed"
+    log "disk-usage job incomplete"
   fi
   release_job_lock disk-usage
 }
@@ -700,6 +700,10 @@ sleep_ms() {
 
 main_loop() {
   init_meta_if_missing
+  # First start, or stopped during a folder scan: forget the run times so that it starts over now.
+  if ! grep -q '"scanning":false' "${CACHE_DIR}/disk-usage.json" 2>/dev/null; then
+    rm -f "$COLLECTOR_STATE_FILE"
+  fi
   init_collector_state_if_missing
   migrate_collector_state_from_meta
   # Locks left by a killed container would block their job forever.

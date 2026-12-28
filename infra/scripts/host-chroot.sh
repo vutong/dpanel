@@ -19,7 +19,8 @@ _HOST_DOCKER_OPTS=(
 host_exec() {
   local cmd="$1"
   if [[ -f /.dockerenv ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-    docker run "${_HOST_DOCKER_OPTS[@]}" \
+    # Named so that the dashboard can tell what it is (random Docker name otherwise).
+    docker run --name "dpanel-host-task-${BASHPID}-${RANDOM}${RANDOM}" "${_HOST_DOCKER_OPTS[@]}" \
       -e "STACK_ROOT=${STACK_ROOT}" \
       --entrypoint chroot \
       alpine:3.20 \

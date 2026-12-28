@@ -9,6 +9,7 @@
 import { request } from 'node:http'
 import { readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { diskKind, installedMemory, parseCpuinfo, physicalDisks, type CpuInfo, type PhysicalDisk } from './hardware'
 import { stackRoot } from './stack'
 import {
   containerCpuPercent,
@@ -46,14 +47,20 @@ export type DashboardStats = {
     cpuCores: { index: number; percent: number }[]
     memUsedBytes: number
     memTotalBytes: number
+    /** Installed RAM; null when the kernel does not expose it. */
+    memInstalledBytes: number | null
+    cpu: CpuInfo | null
+    /** Used / size of the filesystem that holds the stack — not of the whole disk, see `disks`. */
     diskUsedBytes: number
     diskTotalBytes: number
     diskKind: string
+    disks: PhysicalDisk[]
   }
   disk: {
-    /** Folder sizes; scannedAt null = first scan has not finished. */
+    /** Folder sizes; bytes null = not measured yet, scannedAt null = first scan has not finished. */
     breakdown: { label: string; path: string; bytes: number | null }[]
     scannedAt: string | null
+    scanning: boolean
     storage: DiskStorage | null
   }
   containers: ContainerStats[]
@@ -65,6 +72,9 @@ const ACTIVE_MS = 1000
 const IDLE_MS = 5000
 const HISTORY_MS = 5 * 60_000
 const SLOW_REFRESH_MS = 10_000
+/** While folders are being measured, show each result soon after it is written. */
+const SCANNING_REFRESH_MS = 2000
+const HARDWARE_REFRESH_MS = 5 * 60_000
 const DOCKER_SOCKET = '/var/run/docker.sock'
 const CGROUP_ROOT = process.env.DPANEL_CGROUP_ROOT || '/host/cgroup'
 
@@ -76,10 +86,18 @@ type Tracked = {
   at: number
 }
 
+type Hardware = {
+  cpu: CpuInfo | null
+  memInstalledBytes: number | null
+  systemDisk: string | null
+  disks: PhysicalDisk[]
+}
+
 type Slow = Pick<DashboardStats, 'disk'> & {
   diskUsedBytes: number
   diskTotalBytes: number
   diskKind: string
+  hardware: Hardware
 }
 
 let running = false
@@ -93,6 +111,8 @@ let lastError = ''
 let tracked = new Map<string, Tracked>()
 let slow: Slow | null = null
 let slowAt = 0
+let hardware: Hardware | null = null
+let hardwareAt = 0
 const listeners = new Set<(s: DashboardStats) => void>()
 
 export function latestStats(): DashboardStats | null {
@@ -162,7 +182,7 @@ async function tick(): Promise<void> {
 }
 
 async function sample(): Promise<void> {
-  if (!slow || Date.now() - slowAt >= SLOW_REFRESH_MS) {
+  if (!slow || Date.now() - slowAt >= (slow.disk.scanning ? SCANNING_REFRESH_MS : SLOW_REFRESH_MS)) {
     const [nextSlow] = await Promise.all([readSlow(), refreshContainers()])
     slow = nextSlow
     slowAt = Date.now()
@@ -193,9 +213,12 @@ async function sample(): Promise<void> {
         .map(([index, times]) => ({ index, percent: cpuBusyPercent(prev?.cores.get(index), times) ?? 0 })),
       memUsedBytes: mem.used,
       memTotalBytes: mem.total,
+      memInstalledBytes: slow.hardware.memInstalledBytes,
+      cpu: slow.hardware.cpu,
       diskUsedBytes: slow.diskUsedBytes,
       diskTotalBytes: slow.diskTotalBytes,
-      diskKind: slow.diskKind
+      diskKind: slow.diskKind,
+      disks: slow.hardware.disks
     },
     disk: slow.disk,
     containers
@@ -345,28 +368,30 @@ async function blockDevice(path: string): Promise<string | null> {
   }
 }
 
-async function diskKindFromSys(path: string): Promise<string> {
-  const name = await blockDevice(path)
-  if (!name) return 'Disk'
-  if (name.startsWith('nvme')) return 'NVMe'
-  if (name.startsWith('mmcblk')) return 'SD'
-  const rotational = (await readFile(`/sys/block/${name}/queue/rotational`, 'utf8').catch(() => '')).trim()
-  if (rotational === '0') return 'SSD'
-  // Virtual disks often report "rotational" whatever the real disk is.
-  if (rotational === '1' && !/^x?vd/.test(name)) return 'HDD'
-  return 'Disk'
+async function readHardware(): Promise<Hardware> {
+  if (hardware && Date.now() - hardwareAt < HARDWARE_REFRESH_MS) return hardware
+  const systemDisk = await blockDevice(stackRoot())
+  const [cpuinfo, memInstalledBytes, disks] = await Promise.all([
+    readFile('/proc/cpuinfo', 'utf8').catch(() => ''),
+    installedMemory(),
+    physicalDisks(systemDisk)
+  ])
+  hardware = { cpu: parseCpuinfo(cpuinfo), memInstalledBytes, systemDisk, disks }
+  hardwareAt = Date.now()
+  return hardware
 }
 
 const KIND_LABELS: Record<string, string> = { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe' }
 
 async function readSlow(): Promise<Slow> {
   const root = stackRoot()
-  const [fs, usage, probe] = await Promise.all([
+  const [fs, usage, probe, hw] = await Promise.all([
     statfs(root),
-    readJson<{ updatedAt?: string; data?: { breakdown?: DashboardStats['disk']['breakdown'] } }>(
+    readJson<{ updatedAt?: string; data?: Partial<DashboardStats['disk']> }>(
       join(root, 'data', 'panel', 'cache', 'disk-usage.json')
     ),
-    readJson<Partial<DiskStorage> & { ok?: boolean }>(join(root, 'data', 'panel', 'disk-probe-cache.json'))
+    readJson<Partial<DiskStorage> & { ok?: boolean }>(join(root, 'data', 'panel', 'disk-probe-cache.json')),
+    readHardware()
   ])
   // A probe without a measured speed says nothing more than /sys does.
   const measured = probe?.ok && (probe.readMbps != null || probe.writeMbps != null) ? probe : null
@@ -374,10 +399,14 @@ async function readSlow(): Promise<Slow> {
   return {
     diskUsedBytes: (fs.blocks - fs.bfree) * fs.bsize,
     diskTotalBytes: fs.blocks * fs.bsize,
-    diskKind: KIND_LABELS[measured?.kind || ''] || (await diskKindFromSys(root)),
+    diskKind:
+      KIND_LABELS[measured?.kind || ''] || (hw.systemDisk ? await diskKind(hw.systemDisk) : 'Disk'),
+    hardware: hw,
     disk: {
       breakdown: Array.isArray(breakdown) ? breakdown : [],
-      scannedAt: Array.isArray(breakdown) ? usage?.updatedAt || null : null,
+      // Files written before `scanning` existed hold one finished scan.
+      scannedAt: usage?.data?.scannedAt ?? (usage?.data?.scanning === undefined ? usage?.updatedAt || null : null),
+      scanning: usage?.data?.scanning === true,
       storage: measured
         ? {
             kind: measured.kind || 'unknown',

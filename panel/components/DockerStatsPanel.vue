@@ -44,54 +44,12 @@
           </template>
         </div>
 
-        <!-- Disk breakdown -->
-        <h3 class="sub-title">
-          Stack folders
-          <span v-if="scannedLabel" class="sub-note">{{ scannedLabel }}</span>
-        </h3>
-        <template v-if="statsLoading">
-          <div class="skel-table" aria-hidden="true">
-            <div v-for="n in 4" :key="n" class="skeleton-row skel-table-row">
-              <span class="skeleton skeleton-line" style="width: 42%" />
-              <span class="skeleton skeleton-line" style="width: 18%" />
-              <span class="skeleton skeleton-line" style="width: 14%" />
-            </div>
-          </div>
-        </template>
-        <template v-else>
-          <p v-if="!diskBreakdownRows.length" class="muted empty">
-            {{
-              isAdmin
-                ? 'Measuring folder sizes for the first time — this can take a few minutes.'
-                : 'Not available for this account.'
-            }}
-          </p>
-          <div v-else class="table-wrap disk-table-wrap">
-            <table class="table stats-table compact">
-              <thead>
-                <tr>
-                  <th>Path</th>
-                  <th class="num">Size</th>
-                  <th class="num">Share</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in diskBreakdownRows" :key="row.path">
-                  <td>
-                    <code>{{ row.path }}/</code>
-                    <span class="row-label">{{ row.label }}</span>
-                  </td>
-                  <td class="num">{{ row.bytes === null ? '—' : formatBytes(row.bytes) }}</td>
-                  <td class="num">{{ breakdownShare(row.bytes) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-
         <!-- Containers -->
         <div class="containers-head">
-          <h3 class="sub-title">Containers</h3>
+          <h3 class="sub-title">
+            Containers
+            <span v-if="containers.length" class="sub-note">{{ containersExpanded ? `${visibleContainers.length} of ${containers.length}` : containers.length }}</span>
+          </h3>
           <div v-if="!statsLoading && containers.length" class="containers-head-actions">
             <label v-if="containersExpanded" class="limit-select-wrap">
               <span class="muted">Show</span>
@@ -104,7 +62,7 @@
               class="toggle-btn"
               @click="containersExpanded = !containersExpanded"
             >
-              {{ containersExpanded ? 'Hide list' : `Show list (${containers.length})` }}
+              {{ containersExpanded ? 'Hide list' : 'Show list' }}
             </button>
           </div>
           <span
@@ -115,7 +73,7 @@
           />
         </div>
         <div v-if="statsLoading" class="skel-table" aria-hidden="true">
-          <div v-for="n in 3" :key="n" class="skeleton-row skel-table-row">
+          <div v-for="n in 7" :key="n" class="skeleton-row skel-table-row">
             <span class="skeleton skeleton-line" style="width: 48%" />
             <span class="skeleton skeleton-line" style="width: 16%" />
             <span class="skeleton skeleton-line" style="width: 22%" />
@@ -172,18 +130,76 @@
             </thead>
             <tbody>
               <tr v-for="c in visibleContainers" :key="c.name">
-                <td><code class="cname">{{ c.name }}</code></td>
+                <td>
+                  {{ c.label }}
+                  <code v-if="c.label !== c.name" class="row-label cname">{{ c.name }}</code>
+                </td>
                 <td class="num">{{ c.cpuPercent === null ? '—' : `${c.cpuPercent.toFixed(2)}%` }}</td>
                 <td class="num">
-                  {{ c.memUsedBytes === null ? '—' : formatBytes(c.memUsedBytes) }}
+                  {{ c.memUsedBytes === null ? '—' : formatBinaryBytes(c.memUsedBytes) }}
                   <span v-if="c.memLimitBytes" class="limit-of"
-                    >/ {{ formatBytes(c.memLimitBytes) }}</span
+                    >/ {{ formatBinaryBytes(c.memLimitBytes) }}</span
                   >
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <!-- Stack folders: closed by default, measuring them takes a while -->
+        <div v-if="isAdmin" class="containers-head folders-head">
+          <h3 class="sub-title">
+            Stack folders
+            <span v-if="scannedLabel" class="sub-note">{{ scannedLabel }}</span>
+          </h3>
+          <button
+            type="button"
+            class="toggle-btn"
+            :aria-expanded="foldersExpanded"
+            @click="foldersExpanded = !foldersExpanded"
+          >
+            {{ foldersExpanded ? 'Hide list' : 'Show list' }}
+          </button>
+        </div>
+        <template v-if="isAdmin && foldersExpanded">
+          <div v-if="statsLoading" class="skel-table" aria-hidden="true">
+            <div v-for="n in 5" :key="n" class="skeleton-row skel-table-row">
+              <span class="skeleton skeleton-line" style="width: 42%" />
+              <span class="skeleton skeleton-line" style="width: 18%" />
+              <span class="skeleton skeleton-line" style="width: 14%" />
+            </div>
+          </div>
+          <p v-else-if="!diskBreakdownRows.length" class="muted empty">Folder sizes will be measured shortly.</p>
+          <div v-else class="table-wrap disk-table-wrap">
+            <table class="table stats-table compact">
+              <thead>
+                <tr>
+                  <th>Path</th>
+                  <th class="num">Size</th>
+                  <th class="num">Share</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in diskBreakdownRows" :key="row.path">
+                  <td>
+                    <code>{{ row.path }}/</code>
+                    <span class="row-label">{{ row.label }}</span>
+                  </td>
+                  <td class="num">
+                    <span
+                      v-if="row.bytes === null && disk?.scanning"
+                      class="skeleton skeleton-text"
+                      style="width: 4rem"
+                      title="Measuring…"
+                    />
+                    <template v-else>{{ row.bytes === null ? '—' : formatBinaryBytes(row.bytes) }}</template>
+                  </td>
+                  <td class="num">{{ breakdownShare(row.bytes) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
       </div>
 
       <div class="stats-side">
@@ -206,26 +222,27 @@
               <div class="metric-body">
                 <span class="metric-name">RAM</span>
                 <span class="metric-detail">
-                  {{ formatBytes(host?.memUsedBytes) }}
+                  {{ formatBinaryBytes(host?.memUsedBytes) }}
                   <span class="metric-pct">({{ memPct.toFixed(0) }}%)</span>
-                  <span class="metric-of">/ {{ formatBytes(host?.memTotalBytes) }}</span>
+                  <span class="metric-of">/ {{ formatBinaryBytes(host?.memTotalBytes) }}</span>
                 </span>
                 <div class="bar metric-bar">
                   <div class="bar-fill mem" :style="{ width: `${memPct}%` }" />
                 </div>
+                <p v-if="installedRam" class="metric-note">{{ installedRam }}</p>
               </div>
             </div>
 
             <div class="metric-row">
               <span class="metric-icon" aria-hidden="true">💾</span>
               <div class="metric-body">
-                <span class="metric-name">Disk</span>
+                <span class="metric-name">Disk · system volume</span>
                 <div class="metric-detail-row">
                   <span class="metric-detail">
-                    {{ formatBytes(host?.diskUsedBytes) }}
+                    {{ formatBinaryBytes(host?.diskUsedBytes) }}
                     <span v-if="host?.diskKind" class="disk-kind">{{ host.diskKind }}</span>
                     <span class="metric-pct">({{ systemDiskPct.toFixed(0) }}%)</span>
-                    <span class="metric-of">/ {{ formatBytes(host?.diskTotalBytes) }}</span>
+                    <span class="metric-of">/ {{ formatBinaryBytes(host?.diskTotalBytes) }}</span>
                   </span>
                   <button
                     v-if="isAdmin"
@@ -240,7 +257,21 @@
                 <div class="bar metric-bar">
                   <div class="bar-fill disk-sys" :style="{ width: `${systemDiskPct}%` }" />
                 </div>
-                <p v-if="diskSpeed" class="disk-speed">{{ diskSpeed }}</p>
+                <p v-if="diskSpeed" class="metric-note">{{ diskSpeed }}</p>
+                <ul v-if="host?.disks.length" class="disk-list">
+                  <li v-for="d in host.disks" :key="d.name">
+                    <span>
+                      <code>{{ d.name }}</code>
+                      <span class="disk-kind">{{ d.kind }}</span>
+                      {{ formatDecimalBytes(d.sizeBytes) }}
+                      <span class="metric-of">({{ formatBinaryBytes(d.sizeBytes) }})</span>
+                    </span>
+                    <span v-if="d.model" class="metric-note">{{ d.model }}</span>
+                    <span v-if="hasUnallocated(d)" class="metric-note disk-unallocated">
+                      {{ formatBinaryBytes(d.unallocatedBytes) }} not allocated to any volume
+                    </span>
+                  </li>
+                </ul>
                 <p v-if="diskTestError" class="disk-test-error">{{ diskTestError }}</p>
               </div>
             </div>
@@ -249,6 +280,7 @@
               <span class="metric-icon" aria-hidden="true">⚡</span>
               <div class="metric-body">
                 <span class="metric-name">CPU · avg {{ currentCpu.toFixed(1) }}%</span>
+                <p v-if="cpuSummary" class="metric-note">{{ cpuSummary }}</p>
                 <ul v-if="cpuCores.length" class="cpu-list">
                   <li v-for="core in cpuCores" :key="core.index">
                     <span class="cpu-label">CPU {{ core.index + 1 }}</span>
@@ -267,8 +299,6 @@
                 </div>
               </div>
             </div>
-
-            <div v-if="loadHint" class="load-hint muted">{{ loadHint }}</div>
           </template>
         </aside>
 
@@ -279,16 +309,17 @@
 </template>
 
 <script setup lang="ts">
-import { formatBytes } from '~/composables/useFormatBytes'
+import { formatBinaryBytes, formatDecimalBytes } from '~/composables/useFormatBytes'
 import { STATS_HISTORY_MS, useStatsStream, type LiveStats } from '~/composables/useStatsStream'
 
 const { isAdmin } = useAuthMe()
 const { data, history, fetchError, live } = useStatsStream()
-const containersExpanded = ref(false)
+const containersExpanded = ref(true)
+const foldersExpanded = ref(false)
 const diskTesting = ref(false)
 const diskTestError = ref('')
-const containerLimitOptions = [25, 50, 100, 200, 350] as const
-const containerLimit = ref<(typeof containerLimitOptions)[number]>(25)
+const containerLimitOptions = [7, 25, 50, 100, 200, 350] as const
+const containerLimit = ref<(typeof containerLimitOptions)[number]>(7)
 const containerSort = ref<'name' | 'cpu' | 'mem'>('mem')
 
 /** First payload not yet loaded — show per-section skeletons. */
@@ -315,7 +346,7 @@ const visibleContainers = computed(() => {
   const key = containerSort.value
   const sorted = [...containers.value].sort((a, b) => {
     if (key === 'cpu') return (b.cpuPercent ?? 0) - (a.cpuPercent ?? 0)
-    if (key === 'name') return b.name.localeCompare(a.name)
+    if (key === 'name') return a.label.localeCompare(b.label)
     return (b.memUsedBytes ?? 0) - (a.memUsedBytes ?? 0)
   })
   return sorted.slice(0, containerLimit.value)
@@ -328,11 +359,12 @@ const stackBytes = computed(() =>
 )
 
 const scannedLabel = computed(() => {
+  if (disk.value?.scanning) return 'measuring…'
   const at = Date.parse(disk.value?.scannedAt || '')
   if (!at || !data.value) return ''
   const min = Math.max(0, Math.round((data.value.at - at) / 60_000))
   const age = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : `${Math.round(min / 60)} h ago`
-  return `${formatBytes(stackBytes.value)} in total · measured ${age}`
+  return `${formatBinaryBytes(stackBytes.value)} in total · measured ${age}`
 })
 
 const diskSpeed = computed(() => {
@@ -351,11 +383,28 @@ const systemDiskPct = computed(() => {
   return Math.min(100, ((h.diskUsedBytes || 0) / h.diskTotalBytes) * 100)
 })
 
-const loadHint = computed(() => {
-  const n = cpuCores.value.length
-  if (n > 0) return `${n} logical core(s)`
-  return null
+const cpuSummary = computed(() => {
+  const c = host.value?.cpu
+  if (!c) return ''
+  const n = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`
+  // On a VM the host decides what a "core" is: only the number of vCPUs is certain.
+  const count = c.virtual
+    ? `${c.threads} vCPU`
+    : [c.cores !== null ? n(c.cores, 'core') : '', n(c.threads, 'thread')].filter(Boolean).join(' / ')
+  return [c.model, c.sockets > 1 && !c.virtual ? `${c.sockets} CPUs` : '', count].filter(Boolean).join(' · ')
 })
+
+const installedRam = computed(() => {
+  const h = host.value
+  // Below the usable amount the figure cannot be right (memory blocks not all exposed).
+  if (!h?.memInstalledBytes || h.memInstalledBytes < h.memTotalBytes) return ''
+  return `${formatBinaryBytes(h.memInstalledBytes)} installed`
+})
+
+/** Alignment gaps and boot areas are normal; LVM space left out by the Ubuntu installer is not. */
+function hasUnallocated(d: LiveStats['host']['disks'][number]): boolean {
+  return d.unallocatedBytes !== null && d.unallocatedBytes >= 1024 ** 3
+}
 
 async function runDiskTest() {
   diskTestError.value = ''
@@ -535,7 +584,26 @@ const memPoints = computed(() => chartPoints('mem'))
   cursor: wait;
 }
 
-.disk-speed {
+.disk-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: var(--text-xs);
+}
+
+.disk-list .metric-note {
+  display: block;
+  margin-top: 0.1rem;
+}
+
+.disk-list .disk-unallocated {
+  color: var(--warning);
+}
+
+.metric-note {
   margin: 0.35rem 0 0;
   font-size: var(--text-xs);
   color: var(--muted);
@@ -638,13 +706,6 @@ const memPoints = computed(() => chartPoints('mem'))
   color: var(--text);
 }
 
-.load-hint {
-  font-size: 0.72rem;
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--border);
-}
-
 .chart-wrap {
   margin-bottom: 1.25rem;
   position: relative;
@@ -722,6 +783,10 @@ const memPoints = computed(() => chartPoints('mem'))
   font-weight: 600;
   margin: 0 0 0.65rem;
   color: var(--text);
+}
+
+.folders-head {
+  margin-top: 1.25rem;
 }
 
 .sub-note {
