@@ -2,11 +2,11 @@ import { containerSiteDomain } from './permissions'
 
 /** Services of compose.yml, by the end of their container name. */
 const STACK_SERVICES: Record<string, string> = {
-  nuxt: 'Control panel (dpanel)',
-  nginx: 'Nginx (web server)',
-  mariadb: 'MariaDB (database)',
+  nuxt: 'Control panel',
+  nginx: 'Nginx',
+  mariadb: 'MariaDB',
   pma: 'phpMyAdmin',
-  redis: 'Redis (cache)',
+  redis: 'Redis',
   'cache-collector': 'Background collector',
   scheduler: 'Cron scheduler'
 }
@@ -17,7 +17,7 @@ const STACK_SERVICES: Record<string, string> = {
  */
 export function containerLabel(name: string, nsByDomain: Record<string, string>, project = 'dpanel'): string {
   // Short-lived helper of host_exec (infra/scripts/host-chroot.sh).
-  if (name.startsWith('dpanel-host-task-')) return 'Host task (temporary)'
+  if (name.startsWith('dpanel-host-task-')) return 'Host task'
 
   const domain = containerSiteDomain(name, nsByDomain)
   if (domain) {

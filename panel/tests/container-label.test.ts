@@ -12,10 +12,10 @@ describe('containerLabel', () => {
   })
 
   it('names the stack services, also under another project name', () => {
-    expect(containerLabel('dpanel-nuxt', ns)).toBe('Control panel (dpanel)')
+    expect(containerLabel('dpanel-nuxt', ns)).toBe('Control panel')
     expect(containerLabel('dpanel-cache-collector', ns)).toBe('Background collector')
     expect(containerLabel('box-pma', ns, 'box')).toBe('phpMyAdmin')
-    expect(containerLabel('dpanel-host-task-12-34', ns)).toBe('Host task (temporary)')
+    expect(containerLabel('dpanel-host-task-12-34', ns)).toBe('Host task')
   })
 
   it('leaves unknown containers alone', () => {

@@ -290,7 +290,7 @@ panel POST                 → ghi meta.json (presence, opRunning, pendingForce)
 - Không chạy tiến trình con (`docker stats`, `du`, bash, python) trong bộ lấy mẫu. Việc chậm để cho collector.
 - CPU host = chênh lệch `/proc/stat` giữa hai mẫu (không dùng loadavg). CPU container = % của **một** core như `docker stats` (có thể > 100).
 - Phần cứng (`server/utils/hardware.ts`): CPU nhân / luồng, RAM lắp đặt, từng ổ vật lý. "Disk · system volume" là filesystem chứa `/opt/stack`, **không** phải cả ổ (LVM có thể còn chỗ chưa cấp).
-- Tên container trên dashboard là **tên hiển thị** (`server/utils/container-label.ts`: `shop.com · app`, `Control panel (dpanel)`…); tên Docker giữ nguyên, hiện ở dòng nhỏ bên dưới. Thêm service vào `compose.yml` thì thêm nhãn ở đó.
+- Tên container trên dashboard là **tên hiển thị** (`server/utils/container-label.ts`: `shop.com · app`, `Control panel`…); tên Docker giữ nguyên, hiện ở dòng nhỏ bên dưới. Thêm service vào `compose.yml` thì thêm nhãn ở đó.
 - Cần mount `/sys/fs/cgroup:/host/cgroup:ro` ở service `dpanel`; thiếu thì CPU/RAM container hiện "—".
 - Stream lọc container theo quyền (`stats-scope.ts`), kiểm tra lại session mỗi 10 giây, tự đóng sau 10 phút (trình duyệt nối lại).
 - Job của collector chạy nền song song; khóa ở `data/panel/cache/.collector.lock/<job>`, dọn khi container khởi động.
