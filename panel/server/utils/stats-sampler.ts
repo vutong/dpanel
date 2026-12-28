@@ -9,7 +9,7 @@
 import { request } from 'node:http'
 import { readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { diskKind, installedMemory, parseCpuinfo, physicalDisks, type CpuInfo, type PhysicalDisk } from './hardware'
+import { diskKind, installedMemory, parseCpuinfo, type CpuInfo } from './hardware'
 import { stackRoot } from './stack'
 import {
   containerCpuPercent,
@@ -50,11 +50,10 @@ export type DashboardStats = {
     /** Installed RAM; null when the kernel does not expose it. */
     memInstalledBytes: number | null
     cpu: CpuInfo | null
-    /** Used / size of the filesystem that holds the stack — not of the whole disk, see `disks`. */
+    /** Used / size of the filesystem that holds the stack — not of the whole disk. */
     diskUsedBytes: number
     diskTotalBytes: number
     diskKind: string
-    disks: PhysicalDisk[]
   }
   disk: {
     /** Folder sizes; bytes null = not measured yet, scannedAt null = first scan has not finished. */
@@ -90,7 +89,6 @@ type Hardware = {
   cpu: CpuInfo | null
   memInstalledBytes: number | null
   systemDisk: string | null
-  disks: PhysicalDisk[]
 }
 
 type Slow = Pick<DashboardStats, 'disk'> & {
@@ -217,8 +215,7 @@ async function sample(): Promise<void> {
       cpu: slow.hardware.cpu,
       diskUsedBytes: slow.diskUsedBytes,
       diskTotalBytes: slow.diskTotalBytes,
-      diskKind: slow.diskKind,
-      disks: slow.hardware.disks
+      diskKind: slow.diskKind
     },
     disk: slow.disk,
     containers
@@ -370,13 +367,12 @@ async function blockDevice(path: string): Promise<string | null> {
 
 async function readHardware(): Promise<Hardware> {
   if (hardware && Date.now() - hardwareAt < HARDWARE_REFRESH_MS) return hardware
-  const systemDisk = await blockDevice(stackRoot())
-  const [cpuinfo, memInstalledBytes, disks] = await Promise.all([
+  const [cpuinfo, memInstalledBytes, systemDisk] = await Promise.all([
     readFile('/proc/cpuinfo', 'utf8').catch(() => ''),
     installedMemory(),
-    physicalDisks(systemDisk)
+    blockDevice(stackRoot())
   ])
-  hardware = { cpu: parseCpuinfo(cpuinfo), memInstalledBytes, systemDisk, disks }
+  hardware = { cpu: parseCpuinfo(cpuinfo), memInstalledBytes, systemDisk }
   hardwareAt = Date.now()
   return hardware
 }

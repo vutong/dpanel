@@ -1,25 +1,40 @@
 import { describe, expect, it } from 'vitest'
-import { containerLabel } from '../server/utils/container-label'
+import { containerLabels } from '../server/utils/container-label'
 
 const ns = { 'shop.com': 'shop-com', 'shop.com.vn': 'shop-com-vn', 'a-very-long-domain.example.com': 'a-very-long-1a2b3c' }
+const labels = (names: string[], project?: string) => [...containerLabels(names, ns, project).values()]
 
-describe('containerLabel', () => {
-  it('names sites by domain and service', () => {
-    expect(containerLabel('dpsite-shop-com-app-blue', ns)).toBe('shop.com · app')
-    expect(containerLabel('dpsite-shop-com-vn-web-api-green', ns)).toBe('shop.com.vn · web-api')
-    expect(containerLabel('dpsite-shop-com-php', ns)).toBe('shop.com · PHP')
-    expect(containerLabel('dpsite-a-very-long-1a2b3c-app-green', ns)).toBe('a-very-long-domain.example.com · app')
+describe('containerLabels', () => {
+  it('names a site with one service by its domain only', () => {
+    expect(labels(['dpsite-shop-com-app-blue', 'dpsite-shop-com-vn-php', 'dpsite-a-very-long-1a2b3c-app-green'])).toEqual([
+      'shop.com',
+      'shop.com.vn',
+      'a-very-long-domain.example.com'
+    ])
+  })
+
+  it('adds the service when the site runs several', () => {
+    expect(labels(['dpsite-shop-com-web-blue', 'dpsite-shop-com-web-api-blue', 'dpsite-shop-com-vn-php'])).toEqual([
+      'shop.com · web',
+      'shop.com · web-api',
+      'shop.com.vn'
+    ])
+  })
+
+  it('counts blue and green of one service as one', () => {
+    expect(labels(['dpsite-shop-com-app-blue', 'dpsite-shop-com-app-green'])).toEqual(['shop.com', 'shop.com'])
   })
 
   it('names the stack services, also under another project name', () => {
-    expect(containerLabel('dpanel-nuxt', ns)).toBe('Control panel')
-    expect(containerLabel('dpanel-cache-collector', ns)).toBe('Background collector')
-    expect(containerLabel('box-pma', ns, 'box')).toBe('phpMyAdmin')
-    expect(containerLabel('dpanel-host-task-12-34', ns)).toBe('Host task')
+    expect(labels(['dpanel-nuxt', 'dpanel-cache-collector', 'dpanel-host-task-12-34'])).toEqual([
+      'Control panel',
+      'Background collector',
+      'Host task'
+    ])
+    expect(labels(['box-pma'], 'box')).toEqual(['phpMyAdmin'])
   })
 
   it('leaves unknown containers alone', () => {
-    expect(containerLabel('myapp-nginx', ns)).toBe('myapp-nginx')
-    expect(containerLabel('dpsite-deleted-com-php', ns)).toBe('dpsite-deleted-com-php')
+    expect(labels(['myapp-nginx', 'dpsite-deleted-com-php'])).toEqual(['myapp-nginx', 'dpsite-deleted-com-php'])
   })
 })

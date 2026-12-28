@@ -10,14 +10,6 @@ export type LiveStats = {
     diskUsedBytes: number
     diskTotalBytes: number
     diskKind: string
-    disks: {
-      name: string
-      model: string | null
-      kind: string
-      sizeBytes: number
-      unallocatedBytes: number | null
-      system: boolean
-    }[]
   }
   disk: {
     breakdown: { label: string; path: string; bytes: number | null }[]
@@ -34,7 +26,7 @@ export type LiveStats = {
   containers: {
     /** Docker name. */
     name: string
-    /** Name for people: site domain · service, or the stack service. */
+    /** Name for people: site domain (· service when it has several), or the stack service. */
     label: string
     cpuPercent: number | null
     memUsedBytes: number | null

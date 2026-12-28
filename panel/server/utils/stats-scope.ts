@@ -1,5 +1,5 @@
 import { readSitesJson } from './cache-store'
-import { containerLabel } from './container-label'
+import { containerLabels } from './container-label'
 import { containerSiteDomain, visibleSites, type Principal } from './permissions'
 import { nameSlugFor } from './runtime/names'
 import type { ContainerStats, DashboardStats } from './stats-sampler'
@@ -26,7 +26,8 @@ export async function scopeStats(p: Principal, stats: DashboardStats): Promise<S
   const allowed = visibleSites(p)
   const ns = await nsByDomain()
   const project = process.env.COMPOSE_PROJECT_NAME || 'dpanel'
-  const withLabel = (c: ContainerStats) => ({ ...c, label: containerLabel(c.name, ns, project) })
+  const labels = containerLabels(stats.containers.map((c) => c.name), ns, project)
+  const withLabel = (c: ContainerStats) => ({ ...c, label: labels.get(c.name) ?? c.name })
   if (!allowed) return { ...stats, containers: stats.containers.map(withLabel) }
   return {
     ...stats,

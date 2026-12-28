@@ -222,9 +222,8 @@
               <div class="metric-body">
                 <span class="metric-name">RAM</span>
                 <span class="metric-detail">
-                  {{ formatBinaryBytes(host?.memUsedBytes) }}
-                  <span class="metric-pct">({{ memPct.toFixed(0) }}%)</span>
-                  <span class="metric-of">/ {{ formatBinaryBytes(host?.memTotalBytes) }}</span>
+                  {{ formatBinaryBytes(host?.memUsedBytes) }} used of {{ formatBinaryBytes(host?.memTotalBytes) }}
+                  <span class="metric-pct">· {{ memPct.toFixed(0) }}%</span>
                 </span>
                 <div class="bar metric-bar">
                   <div class="bar-fill mem" :style="{ width: `${memPct}%` }" />
@@ -236,13 +235,13 @@
             <div class="metric-row">
               <span class="metric-icon" aria-hidden="true">💾</span>
               <div class="metric-body">
-                <span class="metric-name">Disk · system volume</span>
+                <span class="metric-name">
+                  {{ host?.diskKind && host.diskKind !== 'Disk' ? `Disk · ${host.diskKind}` : 'Disk' }}
+                </span>
                 <div class="metric-detail-row">
                   <span class="metric-detail">
-                    {{ formatBinaryBytes(host?.diskUsedBytes) }}
-                    <span v-if="host?.diskKind" class="disk-kind">{{ host.diskKind }}</span>
-                    <span class="metric-pct">({{ systemDiskPct.toFixed(0) }}%)</span>
-                    <span class="metric-of">/ {{ formatBinaryBytes(host?.diskTotalBytes) }}</span>
+                    {{ formatBinaryBytes(host?.diskUsedBytes) }} used of {{ formatBinaryBytes(host?.diskTotalBytes) }}
+                    <span class="metric-pct">· {{ systemDiskPct.toFixed(0) }}%</span>
                   </span>
                   <button
                     v-if="isAdmin"
@@ -257,21 +256,6 @@
                 <div class="bar metric-bar">
                   <div class="bar-fill disk-sys" :style="{ width: `${systemDiskPct}%` }" />
                 </div>
-                <p v-if="diskSpeed" class="metric-note">{{ diskSpeed }}</p>
-                <ul v-if="host?.disks.length" class="disk-list">
-                  <li v-for="d in host.disks" :key="d.name">
-                    <span>
-                      <code>{{ d.name }}</code>
-                      <span class="disk-kind">{{ d.kind }}</span>
-                      {{ formatDecimalBytes(d.sizeBytes) }}
-                      <span class="metric-of">({{ formatBinaryBytes(d.sizeBytes) }})</span>
-                    </span>
-                    <span v-if="d.model" class="metric-note">{{ d.model }}</span>
-                    <span v-if="hasUnallocated(d)" class="metric-note disk-unallocated">
-                      {{ formatBinaryBytes(d.unallocatedBytes) }} not allocated to any volume
-                    </span>
-                  </li>
-                </ul>
                 <p v-if="diskTestError" class="disk-test-error">{{ diskTestError }}</p>
               </div>
             </div>
@@ -309,7 +293,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatBinaryBytes, formatDecimalBytes } from '~/composables/useFormatBytes'
+import { formatBinaryBytes } from '~/composables/useFormatBytes'
 import { STATS_HISTORY_MS, useStatsStream, type LiveStats } from '~/composables/useStatsStream'
 
 const { isAdmin } = useAuthMe()
@@ -367,16 +351,6 @@ const scannedLabel = computed(() => {
   return `${formatBinaryBytes(stackBytes.value)} in total · measured ${age}`
 })
 
-const diskSpeed = computed(() => {
-  const s = disk.value?.storage
-  if (!s) return ''
-  const parts = [
-    s.readMbps !== null ? `Read ${s.readMbps} MB/s` : '',
-    s.writeMbps !== null ? `Write ${s.writeMbps} MB/s` : ''
-  ]
-  return parts.filter(Boolean).join(' · ')
-})
-
 const systemDiskPct = computed(() => {
   const h = host.value
   if (!h?.diskTotalBytes) return 0
@@ -400,11 +374,6 @@ const installedRam = computed(() => {
   if (!h?.memInstalledBytes || h.memInstalledBytes < h.memTotalBytes) return ''
   return `${formatBinaryBytes(h.memInstalledBytes)} installed`
 })
-
-/** Alignment gaps and boot areas are normal; LVM space left out by the Ubuntu installer is not. */
-function hasUnallocated(d: LiveStats['host']['disks'][number]): boolean {
-  return d.unallocatedBytes !== null && d.unallocatedBytes >= 1024 ** 3
-}
 
 async function runDiskTest() {
   diskTestError.value = ''
@@ -584,25 +553,6 @@ const memPoints = computed(() => chartPoints('mem'))
   cursor: wait;
 }
 
-.disk-list {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  font-size: var(--text-xs);
-}
-
-.disk-list .metric-note {
-  display: block;
-  margin-top: 0.1rem;
-}
-
-.disk-list .disk-unallocated {
-  color: var(--warning);
-}
-
 .metric-note {
   margin: 0.35rem 0 0;
   font-size: var(--text-xs);
@@ -618,24 +568,6 @@ const memPoints = computed(() => chartPoints('mem'))
 .metric-pct {
   color: var(--muted);
   font-weight: 500;
-}
-
-.metric-of {
-  color: var(--muted);
-}
-
-.disk-kind {
-  display: inline-block;
-  font-size: 0.65rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.1rem 0.35rem;
-  margin: 0 0.15rem;
-  border-radius: 4px;
-  background: var(--accent-muted);
-  color: var(--accent);
-  vertical-align: middle;
 }
 
 .metric-body > .metric-detail {
