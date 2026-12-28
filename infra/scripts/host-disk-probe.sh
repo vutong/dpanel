@@ -41,8 +41,13 @@ from datetime import datetime, timezone
 stack_root = os.environ.get("STACK_ROOT", "/opt/stack")
 force = os.environ.get("FORCE", "0") == "1"
 cache_path = os.path.join(stack_root, "data", "panel", "disk-probe-cache.json")
-READ_THRESHOLD_NVME_MBPS = 350
-READ_THRESHOLD_SSD_MBPS = 80
+# SATA tops out near 560 MB/s; a spinning disk near 280 MB/s.
+THRESHOLD_NVME_MBPS = 700
+THRESHOLD_SSD_MBPS = 350
+
+
+# dd reports the speed on stderr; keep it in English for parse_dd_mbps.
+DD_ENV = {**os.environ, "LC_ALL": "C"}
 
 
 def now_iso():
@@ -126,7 +131,8 @@ def parse_dd_mbps(text):
 def measure_read_mbps(disk_path):
     try:
         proc = subprocess.run(
-            ["dd", f"if={disk_path}", "of=/dev/null", "bs=100M", "count=5", "status=none"],
+            ["dd", f"if={disk_path}", "of=/dev/null", "bs=100M", "count=5", "iflag=direct"],
+            env=DD_ENV,
             capture_output=True,
             text=True,
             timeout=120,
@@ -148,8 +154,8 @@ def measure_write_mbps(mount_path):
                 "bs=100M",
                 "count=5",
                 "oflag=dsync",
-                "status=none",
             ],
+            env=DD_ENV,
             capture_output=True,
             text=True,
             timeout=180,
@@ -168,13 +174,14 @@ def classify(disk_name, rotational, read_mbps, write_mbps):
     peak = max(v for v in (read_mbps, write_mbps) if v is not None) if (read_mbps or write_mbps) else None
     if disk_name.startswith("nvme"):
         return "nvme"
+    # Speed first: virtual disks often report rotational=1 on SSD storage.
+    if peak is not None and peak >= THRESHOLD_NVME_MBPS:
+        return "nvme"
+    if peak is not None and peak >= THRESHOLD_SSD_MBPS:
+        return "ssd"
     if rotational == 1:
         return "hdd"
-    if peak is not None and peak >= READ_THRESHOLD_NVME_MBPS:
-        return "nvme"
     if rotational == 0:
-        return "ssd"
-    if peak is not None and peak >= READ_THRESHOLD_SSD_MBPS:
         return "ssd"
     return "unknown"
 

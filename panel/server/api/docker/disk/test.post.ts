@@ -1,6 +1,7 @@
 import { requireAuth } from '../../../utils/auth-guard'
 import { setDiskTestActive } from '../../../utils/cache-meta'
 import { parseScriptJson, runScript } from '../../../utils/stack'
+import { invalidateSlowStats } from '../../../utils/stats-sampler'
 
 export type DiskProbeResponse = {
   ok: boolean
@@ -22,6 +23,7 @@ export default defineEventHandler(async (event) => {
     const raw = await runScript('host-disk-probe.sh', ['--force'], 240_000)
     return parseScriptJson<DiskProbeResponse>(raw)
   } finally {
+    invalidateSlowStats()
     await setDiskTestActive(false)
   }
 })

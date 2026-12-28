@@ -259,18 +259,19 @@ Nguồn sự thật duy nhất: `panel/assets/css/main.css` (tokens + class dùn
 | **Class** | Dùng global `.skeleton` (+ `.skeleton-text` / `.skeleton-text-lg` / `.skeleton-line` / `.skeleton-line-sm` / `.skeleton-bar` / `.skeleton-block` / `.skeleton-row`) trong `main.css`. Không invent shimmer/spinner riêng cho chỗ trống dữ liệu. |
 | **Theo section** | Mỗi khối độc lập (stat card, bảng, chart, sidebar metrics, log viewer, modal body…) có skeleton riêng. Nhiều `useFetch` / poll → phần A xong hiện A, phần B vẫn skeleton. |
 | **Không block toàn trang** | Tránh `v-if="pending"` bọc cả page bằng `PageLoader`. Chỉ `PageLoader` khi thật sự không có layout thay thế (vd. redirect auth check rất ngắn) — ưu tiên skeleton. |
-| **Lần đầu vs refresh** | Skeleton khi section đang fetch (`pending` / `loading`), **kể cả user refresh / `refresh()` / đổi filter** — tránh cảm giác “đứng im”. Không giữ UI cũ im lặng lúc chờ. **Ngoại lệ poll nền:** docker stats (vài giây) và dashboard Security interval — giữ số liệu cũ, không flash skeleton mỗi tick. |
+| **Lần đầu vs refresh** | Skeleton khi section đang fetch (`pending` / `loading`), **kể cả user refresh / `refresh()` / đổi filter** — tránh cảm giác “đứng im”. Không giữ UI cũ im lặng lúc chờ. **Ngoại lệ poll nền:** stats dashboard (stream mỗi giây) và dashboard Security interval — giữ số liệu cũ, không flash skeleton mỗi tick. |
 | **Empty vs loading** | Loading / refreshing → skeleton. Xong + rỗng → empty state (text muted), **không** để skeleton vĩnh viễn. |
 | **Modal / drawer** | Hiện khung modal + title ngay; body skeleton đến khi fetch xong. |
 | **Dashboard mẫu** | `pages/index.vue` + `DockerStatsPanel` + `SecurityDashboardPanel` — làm theo pattern này khi thêm page mới. |
 
 Khi thêm UI mới: ưu tiên class global trước; chỉ scoped CSS cho layout trang (grid, spacing), không copy lại style control.
 
-### Cache collector & panel read path (v6)
+### Số liệu dashboard & cache collector (v7)
 
 ```
-cache-collector (Docker) → ghi stats.json + security.json (dashboard only)
-panel dashboard GET      → đọc cache (/api/docker/stats, /api/dashboard/security)
+stats-sampler (trong panel) → /proc + cgroup v2, giữ trong RAM → SSE /api/docker/stats/stream (+ GET /api/docker/stats dự phòng)
+cache-collector (Docker) → ghi security.json + disk-usage.json, chạy site-purge
+panel dashboard GET      → /api/dashboard/security đọc cache
 panel nghiệp vụ GET      → shell / registry trực tiếp (websites, databases, fail2ban, clamav, …)
 panel POST                 → ghi meta.json (presence, opRunning, pendingForce) + registry JSON
 ```
@@ -279,16 +280,25 @@ panel POST                 → ghi meta.json (presence, opRunning, pendingForce)
 |------|-------|----------|
 | `data/panel/cache/meta.json` | panel | `sections`, `opRunning`, `pendingForce`, `diskTestActive` |
 | `data/panel/cache/collector-state.json` | collector | `collectorLastRun` |
-| `data/panel/cache/stats.json` | collector | Docker/host stats (dashboard) |
+| `data/panel/cache/disk-usage.json` | collector | Dung lượng `apps/ data/ logs/ infra/ panel/` (30 phút khi mở dashboard, 6 giờ khi không) |
+| `data/panel/cache/.collector-heartbeat` | collector | Healthcheck của container |
 | `data/panel/cache/security.json` | collector | Fail2ban + ClamAV summary (dashboard) |
+
+**Quy tắc của bộ lấy mẫu** (`server/utils/stats-sampler.ts`, parser thuần ở `stats-parse.ts`)
+
+- Request **không bao giờ** kích hoạt việc đo: chỉ đọc mẫu mới nhất. 1 giây/mẫu khi có người xem, 5 giây khi không; giữ 5 phút lịch sử cho biểu đồ.
+- Không chạy tiến trình con (`docker stats`, `du`, bash, python) trong bộ lấy mẫu. Việc chậm để cho collector.
+- CPU host = chênh lệch `/proc/stat` giữa hai mẫu (không dùng loadavg). CPU container = % của **một** core như `docker stats` (có thể > 100).
+- Cần mount `/sys/fs/cgroup:/host/cgroup:ro` ở service `dpanel`; thiếu thì CPU/RAM container hiện "—".
+- Stream lọc container theo quyền (`stats-scope.ts`), kiểm tra lại session mỗi 10 giây, tự đóng sau 10 phút (trình duyệt nối lại).
+- Job của collector chạy nền song song; khóa ở `data/panel/cache/.collector.lock/<job>`, dọn khi container khởi động.
 
 **Env vận hành**
 
 | Biến | Mặc định | Ý nghĩa |
 |------|----------|---------|
-| `DPANEL_CACHE_READ=0` | (unset=on) | Rollback: dashboard GET gọi shell như cũ |
-| `DPANEL_COLLECTOR=inline` | — | Dev: stats inline trong dpanel container |
-| `DPANEL_COLLECTOR=inline-full` | — | Dev: stats + security inline |
+| `DPANEL_CACHE_READ=0` | (unset=on) | Dashboard security gọi shell trực tiếp thay vì đọc cache |
+| `DPANEL_COLLECTOR=inline-full` | — | Dev: security inline, không cần cache-collector |
 | `DPANEL_CACHE_STALE_FALLBACK_SEC` | 180 | Dashboard security fallback shell khi stale |
 | `DPANEL_OP_RUNNING_MAX_MS` | 1800000 | Auto-clear `opRunning` kẹt |
 | `DPANEL_OP_RUNNING_GRACE_MS` | 120000 | Grace trước khi clear opRunning |
@@ -296,8 +306,9 @@ panel POST                 → ghi meta.json (presence, opRunning, pendingForce)
 **Sự cố thường gặp**
 
 - Collector unhealthy: `docker compose ps cache-collector`, `docker logs …-cache-collector`, `bash infra/scripts/cache-collector-health.sh`
-- Stats stale / paused: kiểm tra `meta.json` `opRunning`; **Clean Job** trên dashboard hoặc `dpanel health --fix`
+- CPU/RAM không cập nhật: `docker logs …-nuxt | grep stats-sampler`, `GET /api/internal/cache-status` (`statsAgeSec`)
+- Security / dung lượng thư mục cũ: kiểm tra `meta.json` `opRunning`; **Clean Job** trên dashboard hoặc `dpanel health --fix`
 - Rollback cache: set `DPANEL_CACHE_READ=0` trong `.env`, `docker compose restart dpanel`
-- Multi-tab: chỉ leader tab poll API; follower nhận qua BroadcastChannel (`useLeaderPoll`)
+- Multi-tab: stats — mỗi tab đang hiện 1 stream, tab ẩn ngắt; security — chỉ leader tab poll API; follower nhận qua BroadcastChannel (`useLeaderPoll`)
 
 **CLI:** `dpanel health` kiểm tra cache-collector; `GET /api/internal/cache-status` (auth) cho debug chi tiết.

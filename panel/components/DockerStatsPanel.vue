@@ -1,17 +1,7 @@
 <template>
   <section class="card docker-stats" :aria-busy="statsLoading">
-    <p
-      v-if="collectorPaused"
-      class="collector-pause-hint pill pill-warn"
-    >
-      Background refresh paused while an operation is running.
-    </p>
-    <p
-      v-if="cacheHint"
-      class="cache-hint"
-      :class="cacheStale ? 'pill pill-warn' : 'muted'"
-    >
-      {{ cacheHint }}
+    <p v-if="data && !live" class="cache-hint pill pill-warn">
+      Connection lost — showing the last values. Retrying…
     </p>
     <p v-if="fetchError && !data" class="alert alert-error">{{ fetchError }}</p>
 
@@ -55,15 +45,11 @@
         </div>
 
         <!-- Disk breakdown -->
-        <h3 class="sub-title">Stack disk breakdown</h3>
+        <h3 class="sub-title">
+          Stack folders
+          <span v-if="scannedLabel" class="sub-note">{{ scannedLabel }}</span>
+        </h3>
         <template v-if="statsLoading">
-          <div class="disk-summary skel-disk" aria-hidden="true">
-            <div class="disk-head">
-              <span class="skeleton skeleton-text" style="width: 5.5rem" />
-              <span class="skeleton skeleton-text" style="width: 7rem" />
-            </div>
-            <span class="skeleton skeleton-bar" />
-          </div>
           <div class="skel-table" aria-hidden="true">
             <div v-for="n in 4" :key="n" class="skeleton-row skel-table-row">
               <span class="skeleton skeleton-line" style="width: 42%" />
@@ -73,20 +59,14 @@
           </div>
         </template>
         <template v-else>
-          <div v-if="disk" class="disk-summary">
-            <div class="disk-head">
-              <span class="metric-label">Stack volume</span>
-              <span class="metric-value">
-                {{ formatBytes(disk.stackUsedBytes) }}
-                <span class="metric-of">/ {{ formatBytes(disk.stackTotalBytes) }}</span>
-                <span class="pct">({{ diskPct.toFixed(1) }}%)</span>
-              </span>
-            </div>
-            <div class="bar disk-bar">
-              <div class="bar-fill disk" :style="{ width: `${diskPct}%` }" />
-            </div>
-          </div>
-          <div v-if="diskBreakdownRows.length" class="table-wrap disk-table-wrap">
+          <p v-if="!diskBreakdownRows.length" class="muted empty">
+            {{
+              isAdmin
+                ? 'Measuring folder sizes for the first time — this can take a few minutes.'
+                : 'Not available for this account.'
+            }}
+          </p>
+          <div v-else class="table-wrap disk-table-wrap">
             <table class="table stats-table compact">
               <thead>
                 <tr>
@@ -101,7 +81,7 @@
                     <code>{{ row.path }}/</code>
                     <span class="row-label">{{ row.label }}</span>
                   </td>
-                  <td class="num">{{ formatBytes(row.bytes) }}</td>
+                  <td class="num">{{ row.bytes === null ? '—' : formatBytes(row.bytes) }}</td>
                   <td class="num">{{ breakdownShare(row.bytes) }}</td>
                 </tr>
               </tbody>
@@ -193,9 +173,9 @@
             <tbody>
               <tr v-for="c in visibleContainers" :key="c.name">
                 <td><code class="cname">{{ c.name }}</code></td>
-                <td class="num">{{ c.cpuPercent.toFixed(2) }}%</td>
+                <td class="num">{{ c.cpuPercent === null ? '—' : `${c.cpuPercent.toFixed(2)}%` }}</td>
                 <td class="num">
-                  {{ formatBytes(c.memUsedBytes) }}
+                  {{ c.memUsedBytes === null ? '—' : formatBytes(c.memUsedBytes) }}
                   <span v-if="c.memLimitBytes" class="limit-of"
                     >/ {{ formatBytes(c.memLimitBytes) }}</span
                   >
@@ -260,6 +240,7 @@
                 <div class="bar metric-bar">
                   <div class="bar-fill disk-sys" :style="{ width: `${systemDiskPct}%` }" />
                 </div>
+                <p v-if="diskSpeed" class="disk-speed">{{ diskSpeed }}</p>
                 <p v-if="diskTestError" class="disk-test-error">{{ diskTestError }}</p>
               </div>
             </div>
@@ -298,83 +279,11 @@
 </template>
 
 <script setup lang="ts">
-const { isAdmin } = useAuthMe()
 import { formatBytes } from '~/composables/useFormatBytes'
+import { STATS_HISTORY_MS, useStatsStream, type LiveStats } from '~/composables/useStatsStream'
 
-type CpuCore = { index: number; percent: number }
-
-type DiskStorage = {
-  kind: 'hdd' | 'ssd' | 'nvme' | 'unknown'
-  device: string
-  readMbps: number | null
-  writeMbps: number | null
-  rotational: number | null
-  probedAt?: string
-}
-
-type StatsPayload = {
-  ok?: boolean
-  host: {
-    cpuPercent: number
-    memUsedBytes: number
-    memTotalBytes: number
-    cpuCores?: CpuCore[]
-    diskUsedBytes?: number
-    diskTotalBytes?: number
-    diskKind?: string
-  }
-  disk?: {
-    stackUsedBytes: number
-    stackTotalBytes: number
-    breakdown: { label: string; path: string; bytes: number }[]
-    storage?: DiskStorage
-  }
-  containers: {
-    name: string
-    cpuPercent: number
-    memUsedBytes: number
-    memLimitBytes: number | null
-  }[]
-  _cache?: {
-    ageSec: number
-    stale: boolean
-    warming: boolean
-  }
-  collectorPaused?: boolean
-}
-
-type HistoryPoint = { cpu: number; mem: number }
-
-const POLL_MS = 8000
-const MAX_POINTS = 45
-const HISTORY_STORAGE_KEY = 'dpanel-dashboard-stats-history'
-
-function loadHistoryFromStorage(): HistoryPoint[] {
-  if (!import.meta.client) return []
-  try {
-    const raw = sessionStorage.getItem(HISTORY_STORAGE_KEY)
-    const parsed = JSON.parse(raw || '[]') as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((p): p is HistoryPoint => typeof p?.cpu === 'number' && typeof p?.mem === 'number')
-      .slice(-MAX_POINTS)
-  } catch {
-    return []
-  }
-}
-
-function persistHistory(points: HistoryPoint[]) {
-  if (!import.meta.client) return
-  try {
-    sessionStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(points.slice(-MAX_POINTS)))
-  } catch {
-    /* quota / private mode */
-  }
-}
-
-const data = ref<StatsPayload | null>(null)
-const fetchError = ref('')
-const history = ref<HistoryPoint[]>([])
+const { isAdmin } = useAuthMe()
+const { data, history, fetchError, live } = useStatsStream()
 const containersExpanded = ref(false)
 const diskTesting = ref(false)
 const diskTestError = ref('')
@@ -387,51 +296,10 @@ const statsLoading = computed(() => !data.value && !fetchError.value)
 /** Chart needs ≥2 samples before drawing. */
 const chartReady = computed(() => history.value.length >= 2)
 
-const cacheHint = computed(() =>
-  formatCacheHint(data.value?._cache, {
-    warmingLabel: 'Warming stats cache…',
-    hasData: Boolean(data.value?.host?.memTotalBytes)
-  })
-)
-const cacheStale = computed(
-  () => Boolean(data.value?._cache?.stale || data.value?._cache?.warming)
-)
-const collectorPaused = computed(() => Boolean(data.value?.collectorPaused))
-
 const gridYs = [0, 30, 60, 90, 120]
 
-function applyStatsPayload(payload: StatsPayload) {
-  if (payload._cache?.warming && !payload.host?.memTotalBytes && data.value) {
-    return
-  }
-  data.value = payload
-  fetchError.value = ''
-  if (payload.host?.memTotalBytes) {
-    const mem = memPctFromHost(payload.host)
-    const next = [...history.value, { cpu: payload.host.cpuPercent, mem }]
-    history.value = next.length > MAX_POINTS ? next.slice(-MAX_POINTS) : next
-  }
-}
-
-useLeaderPoll({
-  channel: 'dpanel-dashboard-stats',
-  intervalMs: POLL_MS,
-  followerFallbackMs: 60_000,
-  fetcher: async () => {
-    try {
-      return await $fetch<StatsPayload>('/api/docker/stats')
-    } catch (e: unknown) {
-      const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
-      const msg = err.data?.statusMessage || err.statusMessage || 'Could not load stats'
-      if (!data.value) fetchError.value = msg
-      throw e
-    }
-  },
-  onData: (payload) => applyStatsPayload(payload)
-})
-
 const host = computed(() => data.value?.host)
-const currentCpu = computed(() => history.value.at(-1)?.cpu ?? data.value?.host.cpuPercent ?? 0)
+const currentCpu = computed(() => data.value?.host.cpuPercent ?? 0)
 
 const disk = computed(() => data.value?.disk)
 const containers = computed(() => data.value?.containers ?? [])
@@ -440,25 +308,41 @@ const cpuCores = computed(() => host.value?.cpuCores ?? [])
 const diskBreakdownRows = computed(() => {
   const rows = [...(disk.value?.breakdown ?? [])]
   if (!rows.length) return []
-  return rows.sort((a, b) => b.bytes - a.bytes).slice(0, 5)
+  return rows.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))
 })
 
 const visibleContainers = computed(() => {
   const key = containerSort.value
   const sorted = [...containers.value].sort((a, b) => {
-    if (key === 'cpu') return b.cpuPercent - a.cpuPercent
+    if (key === 'cpu') return (b.cpuPercent ?? 0) - (a.cpuPercent ?? 0)
     if (key === 'name') return b.name.localeCompare(a.name)
-    return b.memUsedBytes - a.memUsedBytes
+    return (b.memUsedBytes ?? 0) - (a.memUsedBytes ?? 0)
   })
   return sorted.slice(0, containerLimit.value)
 })
 
 const memPct = computed(() => memPctFromHost(host.value))
 
-const diskPct = computed(() => {
-  const d = disk.value
-  if (!d?.stackTotalBytes) return 0
-  return Math.min(100, (d.stackUsedBytes / d.stackTotalBytes) * 100)
+const stackBytes = computed(() =>
+  (disk.value?.breakdown ?? []).reduce((sum, row) => sum + (row.bytes ?? 0), 0)
+)
+
+const scannedLabel = computed(() => {
+  const at = Date.parse(disk.value?.scannedAt || '')
+  if (!at || !data.value) return ''
+  const min = Math.max(0, Math.round((data.value.at - at) / 60_000))
+  const age = min < 1 ? 'just now' : min < 60 ? `${min} min ago` : `${Math.round(min / 60)} h ago`
+  return `${formatBytes(stackBytes.value)} in total · measured ${age}`
+})
+
+const diskSpeed = computed(() => {
+  const s = disk.value?.storage
+  if (!s) return ''
+  const parts = [
+    s.readMbps !== null ? `Read ${s.readMbps} MB/s` : '',
+    s.writeMbps !== null ? `Write ${s.writeMbps} MB/s` : ''
+  ]
+  return parts.filter(Boolean).join(' · ')
 })
 
 const systemDiskPct = computed(() => {
@@ -473,49 +357,15 @@ const loadHint = computed(() => {
   return null
 })
 
-function diskKindLabel(kind: string) {
-  const map = { hdd: 'HDD', ssd: 'SSD', nvme: 'NVMe' } as const
-  return map[kind as keyof typeof map] || kind.toUpperCase()
-}
-
-function applyStorageFromProbe(storage: DiskStorage) {
-  if (!data.value?.disk) return
-  data.value = {
-    ...data.value,
-    disk: { ...data.value.disk, storage },
-    host: {
-      ...data.value.host,
-      diskKind: storage.kind !== 'unknown' ? diskKindLabel(storage.kind) : data.value.host.diskKind,
-    },
-  }
-}
-
 async function runDiskTest() {
   diskTestError.value = ''
   diskTesting.value = true
   try {
-    const result = await $fetch<{
-      ok: boolean
-      kind?: string
-      device?: string
-      readMbps?: number | null
-      writeMbps?: number | null
-      rotational?: number | null
-      probedAt?: string
-      error?: string
-    }>('/api/docker/disk/test', { method: 'POST' })
+    const result = await $fetch<{ ok: boolean; error?: string }>('/api/docker/disk/test', { method: 'POST' })
     if (!result.ok) {
       diskTestError.value = result.error || 'Disk test failed'
-      return
     }
-    applyStorageFromProbe({
-      kind: (result.kind || 'unknown') as DiskStorage['kind'],
-      device: result.device || '',
-      readMbps: result.readMbps ?? null,
-      writeMbps: result.writeMbps ?? null,
-      rotational: result.rotational ?? null,
-      probedAt: result.probedAt,
-    })
+    // The result arrives with the next live sample.
   } catch (e: unknown) {
     const err = e as { data?: { statusMessage?: string }; statusMessage?: string }
     diskTestError.value = err.data?.statusMessage || err.statusMessage || 'Disk test failed'
@@ -524,40 +374,35 @@ async function runDiskTest() {
   }
 }
 
-function memPctFromHost(h?: StatsPayload['host']) {
+function memPctFromHost(h?: LiveStats['host']) {
   if (!h?.memTotalBytes) return 0
   return Math.min(100, (h.memUsedBytes / h.memTotalBytes) * 100)
 }
 
-function breakdownShare(bytes: number) {
-  const total = disk.value?.stackUsedBytes || 0
-  if (!total) return '—'
+function breakdownShare(bytes: number | null) {
+  const total = stackBytes.value
+  if (!total || bytes === null) return '—'
   return `${((bytes / total) * 100).toFixed(1)}%`
 }
 
+/** X is time, not sample number: samples are 5 s apart while nobody watches, 1 s otherwise. */
 function chartPoints(key: 'cpu' | 'mem'): string {
   const pts = history.value
   if (pts.length < 2) return ''
   const w = 400
   const h = 120
-  const n = pts.length - 1
+  const end = pts.at(-1)!.t
   return pts
-    .map((p, i) => {
-      const x = (i / n) * w
+    .map((p) => {
+      const x = Math.max(0, (1 - (end - p.t) / STATS_HISTORY_MS) * w)
       const y = h - (Math.min(100, Math.max(0, p[key])) / 100) * h
-      return `${x},${y}`
+      return `${x.toFixed(1)},${y.toFixed(1)}`
     })
     .join(' ')
 }
 
 const cpuPoints = computed(() => chartPoints('cpu'))
 const memPoints = computed(() => chartPoints('mem'))
-
-onMounted(() => {
-  history.value = loadHistoryFromStorage()
-})
-
-watch(history, (pts) => persistHistory(pts), { deep: true })
 </script>
 
 <style scoped>
@@ -566,11 +411,6 @@ watch(history, (pts) => persistHistory(pts), { deep: true })
 }
 
 .cache-hint {
-  font-size: var(--text-xs);
-  margin: 0 0 0.65rem;
-}
-
-.collector-pause-hint {
   font-size: var(--text-xs);
   margin: 0 0 0.65rem;
 }
@@ -693,6 +533,12 @@ watch(history, (pts) => persistHistory(pts), { deep: true })
 .disk-check-btn:disabled {
   opacity: 0.65;
   cursor: wait;
+}
+
+.disk-speed {
+  margin: 0.35rem 0 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 
 .disk-test-error {
@@ -820,10 +666,6 @@ watch(history, (pts) => persistHistory(pts), { deep: true })
   justify-content: space-between;
 }
 
-.skel-disk {
-  margin-bottom: 0.75rem;
-}
-
 .skel-table {
   margin: 0.35rem 0 1rem;
 }
@@ -880,6 +722,13 @@ watch(history, (pts) => persistHistory(pts), { deep: true })
   font-weight: 600;
   margin: 0 0 0.65rem;
   color: var(--text);
+}
+
+.sub-note {
+  margin-left: 0.35rem;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .containers-head {
@@ -994,54 +843,11 @@ watch(history, (pts) => persistHistory(pts), { deep: true })
   color: var(--accent);
 }
 
-.disk-summary {
-  margin-bottom: 0.75rem;
-}
-
-.disk-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.5rem;
-  margin-bottom: 0.4rem;
-}
-
-.metric-label {
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-}
-
-.metric-value {
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.metric-of {
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.pct {
-  font-size: 0.82rem;
-  color: var(--muted);
-  margin-left: 0.25rem;
-}
-
 .bar {
   height: 6px;
   border-radius: 3px;
   background: var(--border);
   overflow: hidden;
-}
-
-.bar-fill.disk {
-  height: 100%;
-  background: #a78bfa;
-  border-radius: 3px;
-  transition: width 0.35s ease;
 }
 
 .disk-table-wrap {

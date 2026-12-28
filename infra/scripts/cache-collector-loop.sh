@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Background cache collector — writes data/panel/cache/*.json (panel reads only).
+# CPU / RAM / container stats are sampled inside the panel (panel/server/utils/stats-sampler.ts).
 set -euo pipefail
 
 STACK_ROOT="${STACK_ROOT:-/opt/stack}"
@@ -17,8 +18,8 @@ OP_RUNNING_GRACE_MS="${DPANEL_OP_RUNNING_GRACE_MS:-120000}"
 OP_RUNNING_MAX_MS="${DPANEL_OP_RUNNING_MAX_MS:-1800000}"
 
 PRESENCE_TTL_MS="${DPANEL_PRESENCE_TTL_MS:-45000}"
-STATS_INTERVAL_ACTIVE="${DPANEL_CACHE_STATS_INTERVAL_ACTIVE_MS:-8000}"
-STATS_INTERVAL_IDLE="${DPANEL_CACHE_STATS_INTERVAL_IDLE_MS:-60000}"
+DISK_USAGE_INTERVAL_ACTIVE="${DPANEL_CACHE_DISK_USAGE_INTERVAL_ACTIVE_MS:-1800000}"
+DISK_USAGE_INTERVAL_IDLE="${DPANEL_CACHE_DISK_USAGE_INTERVAL_IDLE_MS:-21600000}"
 SECURITY_INTERVAL_ACTIVE="${DPANEL_CACHE_SECURITY_INTERVAL_ACTIVE_MS:-60000}"
 SECURITY_INTERVAL_IDLE="${DPANEL_CACHE_SECURITY_INTERVAL_IDLE_MS:-120000}"
 SECURITY_DETAIL_INTERVAL="${DPANEL_CACHE_SECURITY_DETAIL_INTERVAL_MS:-60000}"
@@ -28,7 +29,7 @@ SITE_RESOURCES_IDLE_INTERVAL="${DPANEL_CACHE_SITE_RESOURCES_IDLE_INTERVAL_MS:-30
 HOST_IP_INTERVAL="${DPANEL_CACHE_HOST_IP_INTERVAL_MS:-300000}"
 SITE_PURGE_INTERVAL_ACTIVE="${DPANEL_CACHE_SITE_PURGE_INTERVAL_ACTIVE_MS:-900000}"
 SITE_PURGE_INTERVAL_IDLE="${DPANEL_CACHE_SITE_PURGE_INTERVAL_IDLE_MS:-86400000}"
-TICK_MS="${DPANEL_COLLECTOR_TICK_MS:-2000}"
+TICK_MS="${DPANEL_COLLECTOR_TICK_MS:-10000}"
 
 mkdir -p "${CACHE_DIR}"
 
@@ -186,6 +187,8 @@ PY
 acquire_job_lock() {
   local job="$1"
   mkdir "${LOCK_DIR}/${job}" 2>/dev/null || return 1
+  # Jobs run in a background subshell: free the lock even when `set -e` ends it early.
+  trap "release_job_lock '${job}'" EXIT
   return 0
 }
 
@@ -198,9 +201,12 @@ touch_collector_run() {
   local job="$1"
   [[ -f "$COLLECTOR_STATE_FILE" ]] || init_collector_state_if_missing
   "${PYBIN}" - "$job" "$COLLECTOR_STATE_FILE" <<'PY' || true
-import json, sys, os
+import fcntl, json, sys, os
 from datetime import datetime, timezone
 job, path = sys.argv[1], sys.argv[2]
+# Jobs run in parallel and share this file.
+lock = open(f"{path}.lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
 try:
     with open(path, encoding="utf-8") as f:
         state = json.load(f)
@@ -217,33 +223,26 @@ os.replace(tmp, path)
 PY
 }
 
-run_stats_job() {
-  local require_dashboard="${1:-1}"
+# Folder sizes: slow on big stacks, so low priority and rarely. The last result stays on screen meanwhile.
+run_disk_usage_job() {
   if collector_paused; then
     return 0
   fi
-  if [[ "$require_dashboard" == "1" ]] && ! section_active dashboard; then
+  if ! acquire_job_lock disk-usage; then
     return 0
   fi
-  if ! acquire_job_lock stats; then
-    return 0
-  fi
-  log "stats job start"
-  local out
-  if out="$(bash "${SCRIPT_DIR}/docker-stats.sh" 2>&1)"; then
-    local json_line
-    json_line="$(echo "$out" | awk '/^\{/{print}' | tail -n 1)"
-    if [[ -n "$json_line" ]]; then
-      write_cache_json stats.json "$json_line" 15
-      touch_collector_run stats
-      log "stats job ok"
-    else
-      log "stats job: no JSON line in output"
-    fi
+  log "disk-usage job start"
+  # Marked before the scan: a scan that fails is retried at the next interval, not every tick.
+  touch_collector_run disk-usage
+  local json_line
+  json_line="$(last_json_line "$(nice -n 19 ionice -c 3 bash "${SCRIPT_DIR}/disk-usage.sh" 2>/dev/null || true)")"
+  if [[ -n "$json_line" ]]; then
+    write_cache_json disk-usage.json "$json_line" 21600
+    log "disk-usage job ok"
   else
-    log "stats job failed: ${out:0:200}"
+    log "disk-usage job failed"
   fi
-  release_job_lock stats
+  release_job_lock disk-usage
 }
 
 run_security_job() {
@@ -694,53 +693,49 @@ sleep_ms() {
   local ms="$1"
   local sec=$((ms / 1000))
   local rem=$((ms % 1000))
-  sleep "$sec"
-  if [[ "$rem" -gt 0 ]]; then
-    usleep $((rem * 1000)) 2>/dev/null || sleep 1
-  fi
+  # In the background so that `docker stop` does not have to wait for it.
+  sleep "${sec}.$(printf '%03d' "$rem")" &
+  wait $! || true
 }
 
 main_loop() {
   init_meta_if_missing
   init_collector_state_if_missing
   migrate_collector_state_from_meta
-  log "warm stats on start"
-  run_stats_job 0
-  log "warm security on start"
-  run_security_job 0
+  # Locks left by a killed container would block their job forever.
+  rm -rf "$LOCK_DIR"
+  mkdir -p "$LOCK_DIR"
+  # Written by older versions; the panel samples these itself now.
+  rm -f "${CACHE_DIR}/stats.json" "${STACK_ROOT}/data/panel/.cpu-stat-cache.json" \
+    "${STACK_ROOT}/data/panel/disk-breakdown-cache.json"
 
-  local stats_due_at=0
+  # Jobs run in the background so a slow one never delays the others (job locks prevent overlap).
   while true; do
-    local now_ms
-    now_ms="$("${PYBIN}" - <<'PY'
-import time
-print(int(time.time() * 1000))
-PY
-)"
-
+    touch "${CACHE_DIR}/.collector-heartbeat"
     reconcile_op_running
 
     if section_active dashboard; then
-      if (( now_ms - stats_due_at >= STATS_INTERVAL_ACTIVE )); then
-        run_stats_job 1
-        stats_due_at=$now_ms
+      if job_due security "$SECURITY_INTERVAL_ACTIVE"; then
+        run_security_job 1 &
       fi
+    elif job_due security "$SECURITY_INTERVAL_IDLE"; then
+      run_security_job 0 &
     fi
 
     if section_active dashboard; then
-      if job_due security "$SECURITY_INTERVAL_ACTIVE"; then
-        run_security_job 1
+      if job_due disk-usage "$DISK_USAGE_INTERVAL_ACTIVE"; then
+        run_disk_usage_job &
       fi
-    elif job_due security "$SECURITY_INTERVAL_IDLE"; then
-      run_security_job 0
+    elif job_due disk-usage "$DISK_USAGE_INTERVAL_IDLE"; then
+      run_disk_usage_job &
     fi
 
     if any_section_active; then
       if job_due site-purge "$SITE_PURGE_INTERVAL_ACTIVE"; then
-        run_site_purge_job
+        run_site_purge_job &
       fi
     elif job_due site-purge "$SITE_PURGE_INTERVAL_IDLE"; then
-      run_site_purge_job
+      run_site_purge_job &
     fi
 
     sleep_ms "$TICK_MS"

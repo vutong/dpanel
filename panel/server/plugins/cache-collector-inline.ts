@@ -1,5 +1,6 @@
 /**
- * Dev inline collector when DPANEL_COLLECTOR=inline or inline-full (no compose cache-collector).
+ * Dev: security summary without the compose cache-collector (DPANEL_COLLECTOR=inline-full).
+ * Server / container stats never come from here: see utils/stats-sampler.ts.
  * Production uses infra/scripts/cache-collector-loop.sh as a separate Docker service.
  */
 import { spawn } from 'node:child_process'
@@ -8,7 +9,6 @@ import { writeCacheAtomic } from '../utils/cache-store'
 import { stackRoot } from '../utils/stack'
 
 const COLLECTOR_MODE = process.env.DPANEL_COLLECTOR || ''
-const STATS_INTERVAL_MS = Number(process.env.DPANEL_CACHE_STATS_INTERVAL_ACTIVE_MS || 8000)
 const SECURITY_INTERVAL_MS = Number(process.env.DPANEL_CACHE_SECURITY_INTERVAL_ACTIVE_MS || 60_000)
 
 function scriptsDir(): string {
@@ -36,36 +36,6 @@ function runScriptCapture(script: string, args: string[] = []): Promise<string> 
     })
     child.on('close', () => resolve(stdout))
   })
-}
-
-async function writeFromScriptJson(
-  cacheName: string,
-  script: string,
-  args: string[],
-  staleAfterSec: number,
-  pickArray = false
-): Promise<void> {
-  const stdout = await runScriptCapture(script, args)
-  const line = lastJsonLine(stdout)
-  if (!line) return
-  if (pickArray && !line.startsWith('[')) return
-  if (!pickArray && !line.startsWith('{')) return
-  try {
-    const data = JSON.parse(line) as unknown
-    await writeCacheAtomic(cacheName, {
-      ok: true,
-      updatedAt: new Date().toISOString(),
-      staleAfterSec,
-      warming: false,
-      data
-    })
-  } catch {
-    /* ignore */
-  }
-}
-
-async function runStatsJob(): Promise<void> {
-  await writeFromScriptJson('stats.json', 'docker-stats.sh', [], 15)
 }
 
 async function runSecurityJob(): Promise<void> {
@@ -96,15 +66,9 @@ async function runSecurityJob(): Promise<void> {
 }
 
 export default defineNitroPlugin(() => {
-  if (COLLECTOR_MODE !== 'inline' && COLLECTOR_MODE !== 'inline-full') return
+  if (COLLECTOR_MODE !== 'inline-full') return
 
-  void runStatsJob()
-  const statsTimer = setInterval(() => void runStatsJob(), STATS_INTERVAL_MS)
-  statsTimer.unref?.()
-
-  if (COLLECTOR_MODE === 'inline-full') {
-    void runSecurityJob()
-    const securityTimer = setInterval(() => void runSecurityJob(), SECURITY_INTERVAL_MS)
-    securityTimer.unref?.()
-  }
+  void runSecurityJob()
+  const securityTimer = setInterval(() => void runSecurityJob(), SECURITY_INTERVAL_MS)
+  securityTimer.unref?.()
 })

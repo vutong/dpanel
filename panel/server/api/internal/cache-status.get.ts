@@ -4,7 +4,8 @@ import {
   readCollectorState,
   reconcileOpRunning
 } from '../../utils/cache-meta'
-import { readCache, cacheFilePath } from '../../utils/cache-store'
+import { cacheFilePath } from '../../utils/cache-store'
+import { latestStats, statsWatchers } from '../../utils/stats-sampler'
 import { stat } from 'node:fs/promises'
 
 export default defineEventHandler(async (event) => {
@@ -22,7 +23,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const statsCache = await readCache('stats.json')
+  const stats = latestStats()
 
   return {
     ok: true,
@@ -32,8 +33,9 @@ export default defineEventHandler(async (event) => {
     diskTestActive: Boolean(meta.diskTestActive),
     pendingForce: meta.pendingForce,
     collectorLastRun: collectorState.collectorLastRun,
-    statsAgeSec: statsCache.ageSec,
-    statsStale: statsCache.isStale,
-    statsFileAgeSec: await fileAgeSec('stats.json')
+    statsAgeSec: stats ? Math.round((Date.now() - stats.at) / 1000) : null,
+    statsWatchers: statsWatchers(),
+    securityFileAgeSec: await fileAgeSec('security.json'),
+    diskUsageFileAgeSec: await fileAgeSec('disk-usage.json')
   }
 })

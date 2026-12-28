@@ -313,7 +313,7 @@ wait_for_healthy_stack() {
     log "Cache collector healthy"
     return 0
   fi
-  log "Warning: cache-collector not healthy yet — stats may warm slowly (run: docker compose ps cache-collector)"
+  log "Warning: cache-collector not healthy yet — security status and folder sizes may appear late (run: docker compose ps cache-collector)"
 }
 
 # --- Main ---

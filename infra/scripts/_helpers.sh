@@ -799,7 +799,7 @@ wait_for_collector_healthy() {
     if [[ "${status}" == "healthy" ]]; then
       return 0
     fi
-    if [[ -f "${STACK_ROOT}/data/panel/cache/stats.json" ]] && bash "${STACK_ROOT}/infra/scripts/cache-collector-health.sh" 2>/dev/null; then
+    if bash "${STACK_ROOT}/infra/scripts/cache-collector-health.sh" 2>/dev/null; then
       return 0
     fi
     sleep 1

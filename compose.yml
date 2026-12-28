@@ -37,6 +37,8 @@ services:
       - .:/opt/stack
       - ./logs/node:/var/log/node
       - /var/run/docker.sock:/var/run/docker.sock
+      # Container CPU / RAM for the dashboard (panel/server/utils/stats-sampler.ts).
+      - /sys/fs/cgroup:/host/cgroup:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/ping"]
       interval: 15s
@@ -118,8 +120,6 @@ services:
     environment:
       STACK_ROOT: /opt/stack
       DPANEL_PRESENCE_TTL_MS: ${DPANEL_PRESENCE_TTL_MS:-45000}
-      DPANEL_CACHE_STATS_INTERVAL_ACTIVE_MS: ${DPANEL_CACHE_STATS_INTERVAL_ACTIVE_MS:-8000}
-      DPANEL_CACHE_STATS_INTERVAL_IDLE_MS: ${DPANEL_CACHE_STATS_INTERVAL_IDLE_MS:-60000}
       DPANEL_COLLECTOR_HEALTH_MAX_AGE_SEC: ${DPANEL_COLLECTOR_HEALTH_MAX_AGE_SEC:-600}
     volumes:
       - .:/opt/stack
